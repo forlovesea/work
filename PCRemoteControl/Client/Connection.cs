@@ -14,11 +14,20 @@ sealed class Connection : IDisposable
     readonly TcpClient tcp = new() { NoDelay = true };
     readonly SemaphoreSlim gate = new(1);
     SslStream stream = null!;
-    public async Task Open(string host, int port, object hello, Func<CancellationToken, string?> requestCode, CancellationToken token)
+    public async Task Open(string host, int port, object hello, Func<CancellationToken, string?> requestCode, CancellationToken token, bool deviceAuthentication = false)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
-        await tcp.ConnectAsync(host, port, timeout.Token);
+        try { await tcp.ConnectAsync(host, port, timeout.Token); }
+        catch (SocketException ex)
+        {
+            throw new IOException($"Relay TCP 연결 실패 ({host}:{port}, {ex.SocketErrorCode}). 서버 주소·포트와 방화벽을 확인하세요. 모니터와 무관한 서버 접속 단계 오류입니다.", ex);
+        }
+        catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
+        {
+            throw new IOException($"Relay TCP 연결 시간 초과 ({host}:{port}). 외부망에서 해당 포트에 접근 가능한지 확인하세요.", ex);
+        }
+        DiagnosticLog.Write("connection-stage", "TCP connected; starting TLS");
         string? certificateError = null;
         stream = new SslStream(tcp.GetStream(), false, (_, certificate, chain, errors) =>
         {
@@ -46,8 +55,20 @@ sealed class Connection : IDisposable
         {
             throw new RelayCertificateException(certificateError, ex);
         }
+        catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
+        {
+            throw new IOException("Relay TLS 연결 시간 초과. 서버 TLS 설정과 네트워크 상태를 확인하세요.", ex);
+        }
+        DiagnosticLog.Write("connection-stage", "TLS verified; starting authentication");
         await Send(hello, timeout.Token);
         var answer = await Read(token);
+        if (deviceAuthentication)
+        {
+            if (answer.GetProperty("type").GetString() != "ok")
+                throw new LoginException("TARGET 서비스 기기 인증 실패. Relay의 기기 키 등록과 서버 버전을 확인하세요.");
+            DiagnosticLog.Write("connection-stage", "Device authentication completed");
+            return;
+        }
         if (answer.GetProperty("type").GetString() != "email_required")
             throw new LoginException(answer.TryGetProperty("message", out var error) ? error.GetString() ?? "인증 실패" : "이메일 인증을 지원하는 서버로 업데이트하세요.");
         using var verification = CancellationTokenSource.CreateLinkedTokenSource(token);
@@ -59,6 +80,7 @@ sealed class Connection : IDisposable
         answer = await Read(verification.Token);
         if (answer.GetProperty("type").GetString() != "ok")
             throw new LoginException(answer.GetProperty("message").GetString() ?? "이메일 인증 실패");
+        DiagnosticLog.Write("connection-stage", "Authentication completed");
     }
     public async Task Send(object message, CancellationToken token)
     {

@@ -34,7 +34,7 @@ static class Desktop
         foreach (string button in buttons.ToArray()) { try { Send(new Input { value = new InputUnion { mouse = new MouseInput { flags = ButtonFlag(button, false) } } }); } catch (IOException) { } }
         keys.Clear(); buttons.Clear();
     }
-    public static void Apply(JsonElement m, Rectangle bounds)
+    public static void Apply(JsonElement m, Rectangle bounds, Rectangle? virtualBounds = null)
     {
         string? action = m.GetProperty("action").GetString();
         if (action == "release") { Release(); return; }
@@ -50,7 +50,7 @@ static class Desktop
         if (action != "mouse") return;
         double x = m.GetProperty("x").GetDouble(), y = m.GetProperty("y").GetDouble();
         if (!double.IsFinite(x) || !double.IsFinite(y)) return;
-        Point position = MonitorInfo.MapInput(bounds, SystemInformation.VirtualScreen, x, y);
+        Point position = MonitorInfo.MapInput(bounds, virtualBounds ?? SystemInformation.VirtualScreen, x, y);
         uint flags = 0x8000 | 0x4000 | 1, data = 0;
         if (m.TryGetProperty("button", out var b))
         {

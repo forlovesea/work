@@ -1,6 +1,7 @@
 import asyncio
 import json
 import struct
+import hashlib
 import unittest
 from unittest.mock import patch
 from relay import Relay, read_message, send_auth_email
@@ -25,6 +26,42 @@ class MailTests(unittest.TestCase):
             smtp.assert_not_called()
 
 class RelayTests(unittest.IsolatedAsyncioTestCase):
+    async def device(self, role='target', device_id='service-test', key='a' * 64):
+        r, w = await asyncio.open_connection('127.0.0.1', self.port)
+        self.writers.append(w)
+        await self.send(w, dict(type='hello', role=role, id=device_id, name='Console service', media='relay-jpeg', device_key=key))
+        return r, w, await read_message(r, 2)
+
+    async def test_device_key_allows_target_without_email_but_not_host(self):
+        self.relay.target_keys['service-test'] = hashlib.sha256(('a' * 64).encode()).hexdigest()
+        tr, tw, reply = await self.device()
+        self.assertEqual(reply['type'], 'ok')
+        self.assertEqual(self.codes, [])
+        _, _, rejected = await self.device(role='host')
+        self.assertEqual(rejected['type'], 'error')
+        hr, hw, reply = await self.peer('host')
+        self.assertEqual(reply['type'], 'ok')
+        self.assertEqual(len(self.codes), 1)
+        await self.send(hw, dict(type='connect', id='service-test'))
+        self.assertEqual((await read_message(hr))['media'], 'relay-jpeg')
+        await read_message(tr)
+        message = dict(type='input', action='key', key=65, down=True, monitor='DISPLAY1', desktop_epoch='epoch1')
+        await self.send(hw, message)
+        self.assertEqual(await read_message(tr), message)
+
+    async def test_device_keys_fail_closed_for_unknown_wrong_and_revoked_keys(self):
+        for keys, device_id, key in [
+            ({}, 'service-test', 'a' * 64),
+            ({'service-test': hashlib.sha256(('a' * 64).encode()).hexdigest()}, 'service-test', 'b' * 64),
+            ({'service-test': hashlib.sha256(('a' * 64).encode()).hexdigest()}, 'other', 'a' * 64),
+        ]:
+            self.relay.target_keys = keys
+            r, _, reply = await self.device(device_id=device_id, key=key)
+            self.assertEqual(reply['type'], 'error')
+            self.assertEqual(await r.read(), b'')
+        self.assertEqual(self.relay.targets, {})
+        self.assertEqual(self.codes, [])
+
     async def asyncSetUp(self):
         self.codes = []
         self.relay = Relay('jjh1234', self.codes.append)
@@ -167,6 +204,9 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_media_negotiation_requires_both_peers(self):
         for target_media, host_media, expected in [
+            ('webrtc-v1', 'relay-jpeg', 'relay-jpeg'),
+            ('relay-jpeg', 'webrtc-v1', 'relay-jpeg'),
+            ('relay-jpeg', 'relay-jpeg', 'relay-jpeg'),
             (None, 'webrtc-v1', 'relay-jpeg'),
             ('webrtc-v1', None, 'relay-jpeg'),
             ('webrtc-v1', 'webrtc-v1', 'webrtc-v1'),

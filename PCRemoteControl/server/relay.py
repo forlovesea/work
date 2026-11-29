@@ -2,6 +2,7 @@
 import argparse
 import asyncio
 import hmac
+import hashlib
 import json
 import os
 import ssl
@@ -61,7 +62,7 @@ class Peer:
             await asyncio.wait_for(self.writer.drain(), 10)
 
 class Relay:
-    def __init__(self, password, mail_sender=send_auth_email):
+    def __init__(self, password, mail_sender=send_auth_email, target_keys=None):
         self.password = password
         self.mail_sender = mail_sender
         self.mail_times = {}
@@ -70,6 +71,7 @@ class Relay:
         self.targets = {}
         self.peers = set()
         self.failures = {}
+        self.target_keys = target_keys or {}
 
     async def detach(self, peer):
         other = peer.other
@@ -96,8 +98,24 @@ class Relay:
                 await p.send({'type': 'error', 'message': 'Too many attempts; wait 60 seconds.'})
                 return
             hello = await read_message(reader, 10)
+            # A separately provisioned device key authenticates only a TARGET service.
+            # HOSTs always retain password + email verification.
+            device_key = hello.get('device_key')
+            device_authenticated = False
+            if device_key is not None:
+                target_id = hello.get('id')
+                expected = self.target_keys.get(target_id) if isinstance(target_id, str) else None
+                device_authenticated = (hello.get('type') == 'hello' and hello.get('role') == 'target' and
+                    isinstance(device_key, str) and len(device_key) == 64 and
+                    isinstance(expected, str) and hmac.compare_digest(
+                        hashlib.sha256(device_key.encode('utf-8')).hexdigest(), expected))
+                if not device_authenticated:
+                    count = self.failures.get(address, (0, now))[0]
+                    self.failures[address] = (count + 1, now)
+                    await p.send({'type': 'error', 'message': 'Device authentication failed'})
+                    return
             password = hello.get('password')
-            if not isinstance(password, str) or not hmac.compare_digest(password.encode(), self.password.encode()):
+            if not device_authenticated and (not isinstance(password, str) or not hmac.compare_digest(password.encode(), self.password.encode())):
                 count = self.failures.get(address, (0, now))[0]
                 self.failures[address] = (count + 1, now)
                 await p.send({'type': 'error', 'message': 'Authentication failed'})
@@ -106,25 +124,9 @@ class Relay:
             p.media = hello.get('media')
             if hello.get('type') != 'hello' or p.role not in ('target', 'host'):
                 raise ValueError('Invalid hello')
-            now = time.monotonic()
-            self.mail_times = {ip: ts for ip, ts in self.mail_times.items() if now - ts < 60}
-            if address in self.mail_times or now - self.last_mail < 5:
-                await p.send({'type': 'error', 'message': 'Email request limit; wait 60 seconds.'})
-                return
-            self.mail_times[address] = self.last_mail = now
-            code = '{:06d}'.format(secrets.randbelow(1000000))
-            try:
-                await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(None, self.mail_sender, code), 25)
-            except Exception:
-                await p.send({'type': 'error', 'message': 'Verification email could not be sent. Check server SMTP settings.'})
-                return
-            await p.send({'type': 'email_required', 'email': AUTH_EMAIL, 'expires_in': AUTH_SECONDS})
-            operation = 'email verification'
-            verification = await read_message(reader, AUTH_SECONDS)
-            supplied = verification.get('code')
-            if verification.get('type') != 'verify_email' or not isinstance(supplied, str) or not hmac.compare_digest(supplied.encode(), code.encode()):
-                await p.send({'type': 'error', 'message': 'Email verification failed. Reconnect to request a new code.'})
-                return
+            if not device_authenticated:
+                operation = 'email verification'
+                await self.verify_email(p, reader, address)
             operation = 'target registration'
             if p.role == 'target':
                 p.id, p.name = hello.get('id'), hello.get('name')
@@ -135,7 +137,47 @@ class Relay:
                     return
                 self.targets[p.id] = p
             await p.send({'type': 'ok'})
-            operation = 'client message'
+            await self.messages(p, reader)
+        except asyncio.IncompleteReadError as exc:
+            if exc.partial:
+                self.log_disconnect(p, operation, exc)
+        except (OSError, ValueError, TypeError, asyncio.TimeoutError) as exc:
+            self.log_disconnect(p, operation, exc)
+        finally:
+            if self.targets.get(p.id) is p:
+                del self.targets[p.id]
+            await self.detach(p)
+            self.peers.discard(p)
+            writer.close()
+            try:
+                await writer.wait_closed()
+            except (OSError, asyncio.TimeoutError):
+                pass
+
+    async def verify_email(self, p, reader, address):
+        now = time.monotonic()
+        self.mail_times = {ip: ts for ip, ts in self.mail_times.items() if now - ts < 60}
+        if address in self.mail_times or now - self.last_mail < 5:
+            await p.send({'type': 'error', 'message': 'Email request limit; wait 60 seconds.'})
+            raise ValueError('Email request limit')
+        self.mail_times[address] = self.last_mail = now
+        code = '{:06d}'.format(secrets.randbelow(1000000))
+        try:
+            await asyncio.wait_for(asyncio.get_running_loop().run_in_executor(None, self.mail_sender, code), 25)
+        except Exception:
+            await p.send({'type': 'error', 'message': 'Verification email could not be sent. Check server SMTP settings.'})
+            raise ValueError('Email delivery failed')
+        await p.send({'type': 'email_required', 'email': AUTH_EMAIL, 'expires_in': AUTH_SECONDS})
+        operation = 'email verification'
+        verification = await read_message(reader, AUTH_SECONDS)
+        supplied = verification.get('code')
+        if verification.get('type') != 'verify_email' or not isinstance(supplied, str) or not hmac.compare_digest(supplied.encode(), code.encode()):
+            await p.send({'type': 'error', 'message': 'Email verification failed. Reconnect to request a new code.'})
+            raise ValueError('Email verification failed')
+
+    async def messages(self, p, reader):
+        operation = 'client message'
+        try:
             while True:
                 m = await read_message(reader)
                 kind = m.get('type')
@@ -195,16 +237,6 @@ class Relay:
                 self.log_disconnect(p, operation, exc)
         except (OSError, ValueError, TypeError, asyncio.TimeoutError) as exc:
             self.log_disconnect(p, operation, exc)
-        finally:
-            if self.targets.get(p.id) is p:
-                del self.targets[p.id]
-            await self.detach(p)
-            self.peers.discard(p)
-            writer.close()
-            try:
-                await writer.wait_closed()
-            except (OSError, asyncio.TimeoutError):
-                pass
 
     @staticmethod
     def log_disconnect(peer, operation, error):
@@ -229,7 +261,17 @@ async def main():
     context = ssl.SSLContext(ssl.PROTOCOL_TLS_SERVER)
     context.minimum_version = ssl.TLSVersion.TLSv1_2
     context.load_cert_chain(args.cert, args.key)
-    relay = Relay(os.environ.get('PCREMOTE_PASSWORD', 'jjh1234'))
+    keys_path = os.environ.get('PCREMOTE_TARGET_KEYS_FILE')
+    keys = {}
+    if keys_path:
+        with open(keys_path, encoding='utf-8-sig') as source:
+            keys = json.load(source)
+        if (not isinstance(keys, dict) or len(keys) > 256 or any(
+                not isinstance(k, str) or not 1 <= len(k) <= 80 or
+                not isinstance(v, str) or len(v) != 64 or any(c not in '0123456789abcdef' for c in v)
+                for k, v in keys.items())):
+            raise ValueError('Invalid target key hash configuration')
+    relay = Relay(os.environ.get('PCREMOTE_PASSWORD', 'jjh1234'), target_keys=keys)
     server = await asyncio.start_server(relay.handle, args.bind, args.port, ssl=context, ssl_handshake_timeout=10)
     print('PCRemoteControl TLS relay listening on port', args.port, flush=True)
     async with server:

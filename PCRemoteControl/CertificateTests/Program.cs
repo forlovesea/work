@@ -6,6 +6,7 @@ using System.Security.Cryptography.X509Certificates;
 using PCRemoteControl;
 
 foreach (bool expired in new[] { true, false })
+foreach (bool device in new[] { false, true })
 {
     using var key = RSA.Create(2048);
     var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
@@ -26,7 +27,7 @@ foreach (bool expired in new[] { true, false })
     bool askedForCode = false;
     try
     {
-        await connection.Open("localhost", ((IPEndPoint)listener.LocalEndpoint).Port, new { type = "hello" }, _ => { askedForCode = true; return "123456"; }, timeout.Token);
+        await connection.Open("localhost", ((IPEndPoint)listener.LocalEndpoint).Port, new { type = "hello" }, _ => { askedForCode = true; return "123456"; }, timeout.Token, deviceAuthentication: device);
         throw new Exception("Invalid certificate was accepted.");
     }
     catch (RelayCertificateException ex)
@@ -37,5 +38,5 @@ foreach (bool expired in new[] { true, false })
         if (!expired && !ex.Message.Contains("검증 실패")) throw new Exception("Untrusted certificate was not identified.");
     }
     await server;
-    Console.WriteLine(expired ? "PASS: expired certificate rejected with time guidance" : "PASS: untrusted certificate rejected without bypass");
+    Console.WriteLine($"PASS: device={device} " + (expired ? "expired certificate rejected with time guidance" : "untrusted certificate rejected without bypass"));
 }

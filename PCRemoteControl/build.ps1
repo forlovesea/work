@@ -1,6 +1,6 @@
-param([switch]$IncludeWatchdog)
+param([switch]$IncludeWatchdog, [switch]$IncludeService)
 $ErrorActionPreference = 'Stop'
-$version = '0.2.2'
+$version = '0.3.0'
 $clientExeName = "PCRemoteControl-v$version.exe"
 $releaseDir = Join-Path $PSScriptRoot "release/v$version"
 $publishDir = Join-Path $PSScriptRoot "Client/obj/publish-v$version"
@@ -107,6 +107,15 @@ if ($IncludeWatchdog) {
     Copy-Item -LiteralPath "$watchdogPublishDir/PCRemoteControl.Watchdog.exe" -Destination "$releaseDir/PCRemoteControl.Watchdog-v$version.exe" -Force
 }
 $releaseExecutables = @((Join-Path $releaseDir $clientExeName))
+if ($IncludeService) {
+    $servicePublishDir = Join-Path $PSScriptRoot "Service/obj/publish-v$version"
+    dotnet publish "$PSScriptRoot/Service/PCRemoteControl.Service.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:NuGetAudit=false -o $servicePublishDir
+    if ($LASTEXITCODE -ne 0) { throw 'Service publish failed' }
+    Copy-Item -LiteralPath "$servicePublishDir/PCRemoteControl.Service.exe" -Destination "$releaseDir/PCRemoteControl.Service.exe" -Force
+    Copy-Item -LiteralPath "$PSScriptRoot/Service/install-service.ps1" -Destination "$releaseDir/install-service.ps1" -Force
+    Copy-Item -LiteralPath "$PSScriptRoot/Service/README.md" -Destination "$releaseDir/SERVICE-README.md" -Force
+    $releaseExecutables += Join-Path $releaseDir 'PCRemoteControl.Service.exe'
+}
 if ($IncludeWatchdog) {
     $releaseExecutables += Join-Path $releaseDir "PCRemoteControl.Watchdog-v$version.exe"
 }

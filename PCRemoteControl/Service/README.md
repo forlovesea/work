@@ -1,0 +1,92 @@
+# 로그인·잠금 화면용 TARGET 서비스 (v0.3.0)
+
+이 버전은 일반 TARGET 앱과 별도로 설치하는 Windows 서비스입니다. 서비스는 로그인 전에도 Relay 연결을 유지하고, 활성 **물리 콘솔 세션**에 화면/입력 작업 프로세스를 실행합니다. 작업 프로세스는 현재 입력 데스크톱(Default/Winlogon 등)에 연결해 캡처와 입력을 처리합니다. 로그아웃이나 콘솔 세션 변경 시 작업 프로세스를 다시 실행합니다. 기존 일반 TARGET 앱만 실행한 상태에는 이 기능이 적용되지 않습니다.
+
+서비스는 TLS Relay JPEG 전송만 사용합니다. HOST는 v0.3.0 이상이 필요합니다. 기존 HOST는 서비스 화면을 볼 수 있어도 새 데스크톱 식별자가 없으므로 입력이 거부됩니다. 일반 TARGET은 기존 방식으로 사용할 수 있습니다.
+
+## 검증 상태
+
+빌드, Relay 인증/메시지, IPC 크기 제한, 이전 데스크톱 입력 거부, HOST 화면 처리 자동 테스트를 통과했습니다. 2026-11-29 임시 LocalSystem 서비스를 실제 등록·실행해 콘솔 세션 3의 **Winlogon 데스크톱에서 1600×900 캡처 및 모니터 2개 인식**에 성공했습니다. 검증 서비스는 삭제했고 화면 이미지는 저장하지 않았습니다. **실제 비밀번호/PIN 입력과 로그인, 로그아웃·재부팅 후 재접속, UAC 전환 및 물리 모니터 전환 시험은 아직 수행하지 않았습니다.** 아래 인수 시험을 통과하기 전에는 유일한 원격 접속 수단으로 사용하지 마세요.
+
+## 1. 사내 TARGET PC에 설치
+
+`PCRemoteControl.Service.exe`와 `install-service.ps1`이 있는 배포 폴더에서 **관리자 권한 Windows PowerShell**로 실행합니다. `-Server`에는 서버 인증서와 일치하는 Relay 주소를 입력합니다.
+
+```powershell
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-service.ps1 -Server relay.example.com -Port 61000 -Name "Office PC (Service)"
+```
+
+설치 경로는 `%ProgramFiles%\PCRemoteControlService`, 설정/로그 경로는 `%ProgramData%\PCRemoteControlService`입니다. 이 폴더는 SYSTEM과 Administrators만 접근하도록 설정합니다. 기기 키는 무작위 256비트 값이며 Windows DPAPI LocalMachine으로 암호화합니다. 일반 사용자와 공유하는 경로에 키를 복사하지 마세요. 설치 스크립트는 서비스 시작/자동 시작을 설정하며, UAC·방화벽·로그인 정책은 변경하지 않습니다.
+
+스크립트가 출력하는 JSON과 `relay-registration.json`에는 기기 ID와 **키의 SHA-256 해시만** 있습니다. 실제 키가 들어 있는 `config.json`은 TARGET 밖으로 복사하지 않습니다. 재설치 시 기존 기기 ID와 키를 유지합니다. 서비스명은 `PCRemoteControlTarget`입니다.
+
+## 2. Relay 업데이트 및 기기 등록
+
+v0.3.0의 `server/relay.py`로 서버를 업데이트해야 합니다. 기존 인증서 경로를 사용해 기존 설치 명령을 실행합니다.
+
+```sh
+sudo sh server/install.sh /etc/pcremote/fullchain.pem /etc/pcremote/privkey.pem
+```
+
+관리자가 `relay-registration.json` 내용을 `/etc/pcremote/target-keys.json`에 등록합니다. 첫 기기는 출력 JSON 그대로 사용할 수 있습니다. 여러 기기는 하나의 JSON 객체에 ID/해시 항목을 합치고 기존 항목을 덮어쓰지 않습니다.
+
+```json
+{
+  "<설치 시 생성된 기기 ID>": "<설치 시 출력된 64자리 SHA-256 해시>"
+}
+```
+
+```sh
+sudo chown root:pcremote /etc/pcremote/target-keys.json
+sudo chmod 640 /etc/pcremote/target-keys.json
+sudo nano /etc/pcremote/relay.env
+```
+
+`relay.env`에 아래 설정을 추가합니다. 기존 SMTP/비밀번호 설정은 유지합니다.
+
+```ini
+PCREMOTE_TARGET_KEYS_FILE=/etc/pcremote/target-keys.json
+```
+
+```sh
+sudo systemctl restart pcremote-relay
+```
+
+서비스는 15초 간격으로 연결을 재시도합니다. TARGET 서비스만 등록된 기기 키로 인증하므로 로그인 화면에서 이메일 코드를 입력할 필요가 없습니다. **HOST는 기존 비밀번호 + 이메일 인증을 모두 통과해야 합니다.** 기기 키로 HOST 인증은 할 수 없습니다. 미등록/틀린 키는 거부하며 키 파일이 잘못되면 Relay 시작을 중단합니다. 키 파일 설정을 생략하면 서비스 기기 인증은 모두 거부되고 기존 방식은 유지됩니다.
+
+## 3. HOST에서 연결
+
+`PCRemoteControl-v0.3.0.exe`로 서버 연결과 이메일 인증을 완료한 뒤 `Office PC (Service)`를 선택합니다. 화면을 클릭하고 Windows 비밀번호/PIN을 입력합니다. Windows 로그인 자격증명은 프로그램이 저장하거나 로그에 남기지 않습니다. 생체인식·보안 키 등 물리 장치가 필요한 로그인 방식은 원격으로 대체할 수 없습니다.
+
+잠금 화면에서 Ctrl+Alt+Del을 요구하면 HOST의 **Ctrl+Alt+Del 보내기** 버튼을 사용합니다. Windows의 `컴퓨터 구성 → 관리 템플릿 → Windows 구성 요소 → Windows 로그온 옵션 → 소프트웨어 보안 주의 시퀀스 사용 안 함 또는 사용` 정책에서 **서비스** 허용이 필요합니다. 설치 스크립트는 이 정책을 자동 변경하지 않습니다. 조직 관리 PC에서는 관리자가 정책을 적용해야 합니다. 정책이 허용되지 않으면 HOST에 오류를 표시합니다.
+
+서비스는 기본 Windows 로그인·권한 검증을 그대로 사용합니다. 로그인 없이 Windows를 잠금 해제하지 않습니다. Windows 부팅 전 BitLocker/UEFI 화면, 절전·전원 꺼짐, 연결이 끊긴 별도 RDP 세션은 지원 범위 밖입니다. 현재 실행 환경이 RDP인 경우 물리 콘솔과 다른 화면일 수 있습니다.
+
+## 상태 확인 및 제거
+
+```powershell
+Get-Service PCRemoteControlTarget
+Get-Content "$env:ProgramData\PCRemoteControlService\service.log" -Tail 50
+Restart-Service PCRemoteControlTarget
+powershell -NoProfile -ExecutionPolicy Bypass -File .\install-service.ps1 -Uninstall
+```
+
+인증서 검증 실패 시 서비스는 원격 접속을 허용하지 않고 대기합니다. 인증서/신뢰 저장소/시각을 수정한 후 서비스를 재시작하세요. 서비스는 사용자 인증서 저장소가 아닌 LocalSystem의 신뢰 환경을 사용합니다.
+
+제거는 서비스를 중지·삭제하며 설정과 실행 파일은 보존합니다. 접근 권한을 철회하려면 Relay의 해당 기기 ID/해시를 제거하고 Relay를 재시작합니다. Relay 재시작 시 기존 연결도 종료됩니다. 필요하면 관리자가 위 두 전용 폴더를 별도로 삭제합니다. 일반 TARGET 앱과 서비스는 서로 다른 기기 ID로 등록되므로 목록에 두 개가 보일 수 있습니다.
+
+## 인수 시험
+
+사내 PC 앞에 복구 가능한 사용자가 있는 상태에서 다음 순서로 확인합니다.
+
+1. 일반 바탕화면 캡처, 키보드/마우스 및 모니터 1·2 전환.
+2. Win+L 이후 잠금 화면 표시와 비밀번호/PIN 입력, 로그인 후 화면 회복.
+3. 로그아웃 이후 로그인 화면 표시와 재로그인.
+4. 서비스 자동 시작을 설정한 PC를 재부팅하고 로그인 전 접속.
+5. UAC 보안 화면 표시/입력, 허용된 정책에서 Ctrl+Alt+Del 버튼.
+6. HOST 연결 종료 시 눌린 키 해제, 재접속 및 네트워크 단절 후 서비스 복구.
+7. 일반 사용자에게 설정/키/IPC 접근이 거부되는지 확인.
+
+각 단계에서 양쪽 로그의 시각을 함께 기록하되 비밀번호·PIN이나 화면 내용은 기록하지 않습니다. 이 구현은 시스템 서비스에 창을 만들지 않고 별도 프로세스를 사용하며, IPC는 LocalSystem 제한 및 양방향 프로세스 ID 확인을 적용합니다. 이전 데스크톱/모니터에서 전송된 입력은 거부합니다.
+
+설계 근거: [Microsoft SetThreadDesktop](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setthreaddesktop), [CreateProcessAsUser](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessasuserw), [SendSAS](https://learn.microsoft.com/en-us/windows/win32/api/sas/nf-sas-sendsas).

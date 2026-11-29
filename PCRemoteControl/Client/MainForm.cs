@@ -23,6 +23,8 @@ sealed class MainForm : Form
     readonly Button passwordEye = new() { AccessibleName = "비밀번호 표시", FlatStyle = FlatStyle.Flat };
     readonly ToolTip passwordTip = new();
     readonly TextBox targetName = new() { Text = Environment.MachineName, Width = 150, MaxLength = 80 };
+    readonly CheckBox useWebRtc = new() { Text = "WebRTC 고속 화면 (사내망/TURN 설정 시)", AutoSize = true, Checked = false };
+    string RequestedMedia => useWebRtc.Checked ? "webrtc-v1" : "relay-jpeg";
     readonly ComboBox role = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100 };
     readonly AppButton start = new() { Text = "서버 연결", AutoSize = true };
     readonly AppButton stop = new() { Text = "연결 중지", AutoSize = true, Enabled = false };
@@ -30,6 +32,9 @@ sealed class MainForm : Form
     readonly AppButton connect = new() { Text = "원격접속", AutoSize = true };
     readonly AppButton disconnect = new() { Text = "원격접속 종료", AutoSize = true };
     readonly AppButton full = new() { Text = "전체 화면 (F11)", AutoSize = true };
+    readonly AppButton secureAttention = new() { Text = "Ctrl+Alt+Del 보내기", AutoSize = true, Enabled = false };
+    string? desktopEpoch;
+    bool serviceTarget;
     readonly Label status = new() { Dock = DockStyle.Bottom, Height = 32, Text = "서버 주소를 입력하세요.", Padding = new Padding(8) };
     readonly ListBox targets = new() { Dock = DockStyle.Fill, DisplayMember = "Label" };
     readonly ComboBox monitors = new() { DropDownStyle = ComboBoxStyle.DropDownList, DisplayMember = "Label", Width = 190, DropDownWidth = 300, AccessibleName = "TARGET 모니터 선택" };
@@ -72,7 +77,7 @@ sealed class MainForm : Form
     {
         this.watchdogFolder = watchdogFolder;
         fixedTarget = target;
-        Text = "PCRemoteControl v0.2.2 · Windows HOST / TARGET";
+        Text = "PCRemoteControl v0.3.0 · Windows HOST / TARGET";
         Size = new Size(1180, 780); MinimumSize = new Size(800, 500); KeyPreview = true;
         role.Items.AddRange(new object[] { "HOST", "TARGET" }); role.SelectedIndex = target ? 1 : 0;
         LoadSettings();
@@ -87,8 +92,10 @@ sealed class MainForm : Form
         var passwordGroup = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty };
         passwordGroup.Controls.AddRange(new Control[] { password, passwordEye });
         settings.Controls.AddRange(new Control[] { new Label { Text = "Relay 주소", AutoSize = true }, server, port, role, new Label { Text = "비밀번호", AutoSize = true }, passwordGroup, new Label { Text = "TARGET 이름", AutoSize = true }, targetName, start, stop });
+        settings.Controls.Add(useWebRtc);
         var actions = new FlowLayoutPanel { Dock = DockStyle.Top, AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, Padding = new Padding(10) };
         actions.Controls.AddRange(new Control[] { refresh, connect, disconnect, full, new Label { Text = "TARGET 모니터", AutoSize = true }, monitors });
+        actions.Controls.Add(secureAttention);
         actions.FlowDirection = FlowDirection.TopDown; actions.WrapContents = false;
         side.Padding = new Padding(10);
         side.Controls.Add(targets); side.Controls.Add(actions);
@@ -126,6 +133,7 @@ sealed class MainForm : Form
         connect.Click += async (_, _) => { if (targets.SelectedItem is Target t) await Send(new { type = "connect", id = t.Id }); };
         disconnect.Click += async (_, _) => await Send(new { type = "disconnect" });
         full.Click += (_, _) => ToggleFull();
+        secureAttention.Click += async (_, _) => { if (paired && serviceTarget) await Send(new { type = "input", action = "sas" }); };
         monitors.SelectionChangeCommitted += async (_, _) =>
         {
             if (monitors.SelectedItem is not MonitorInfo selected || selected.Id == remoteMonitor) return;
@@ -150,9 +158,9 @@ sealed class MainForm : Form
         {
             if (e.KeyCode == Keys.F11) { ToggleFull(); e.SuppressKeyPress = true; return; }
             if (e.KeyCode == Keys.Escape && fullScreen) { ToggleFull(); e.SuppressKeyPress = true; return; }
-            if (CanInput) { e.SuppressKeyPress = true; await Send(new { type = "input", action = "key", key = (int)e.KeyCode, down = true, monitor = remoteMonitor }); }
+            if (CanInput) { e.SuppressKeyPress = true; await Send(new { type = "input", action = "key", key = (int)e.KeyCode, down = true, monitor = remoteMonitor, desktop_epoch = desktopEpoch }); }
         };
-        KeyUp += async (_, e) => { if (CanInput && e.KeyCode != Keys.F11) { e.SuppressKeyPress = true; await Send(new { type = "input", action = "key", key = (int)e.KeyCode, down = false, monitor = remoteMonitor }); } };
+        KeyUp += async (_, e) => { if (CanInput && e.KeyCode != Keys.F11) { e.SuppressKeyPress = true; await Send(new { type = "input", action = "key", key = (int)e.KeyCode, down = false, monitor = remoteMonitor, desktop_epoch = desktopEpoch }); } };
         view.LostFocus += async (_, _) => { if (paired && !targetMode) await Send(new { type = "input", action = "release" }); };
         Deactivate += async (_, _) => { if (paired && !targetMode) await Send(new { type = "input", action = "release" }); };
         FormClosing += (_, _) => { health.Stop(); Stop(); WriteHealth("stopped"); };
@@ -167,8 +175,10 @@ sealed class MainForm : Form
         monitors.Enabled = !isTarget && paired && monitors.Items.Count > 0 && !monitorSwitching;
         refresh.Enabled = connect.Enabled = !isTarget && connection != null && !paired;
         disconnect.Enabled = paired; full.Enabled = !isTarget;
+        secureAttention.Enabled = paired && !isTarget && serviceTarget;
         targetName.Enabled = isTarget && !running;
         role.Enabled = server.Enabled = port.Enabled = password.Enabled = !running;
+        useWebRtc.Enabled = !running;
         if (fixedTarget) role.Enabled = false;
         start.Enabled = !running; stop.Enabled = running;
     }
@@ -180,6 +190,7 @@ sealed class MainForm : Form
             var s = doc.RootElement;
             server.Text = s.GetProperty("server").GetString(); port.Value = s.GetProperty("port").GetInt32();
             id = s.GetProperty("id").GetString()!; targetName.Text = s.GetProperty("name").GetString();
+            useWebRtc.Checked = s.TryGetProperty("useWebRtc", out var mediaPreference) && mediaPreference.ValueKind == JsonValueKind.True;
         }
         catch (Exception ex) when (ex is IOException or JsonException or ArgumentException or KeyNotFoundException) { }
     }
@@ -191,7 +202,7 @@ sealed class MainForm : Form
         try
         {
             Directory.CreateDirectory(Path.GetDirectoryName(settingsFile)!);
-            File.WriteAllText(settingsFile, JsonSerializer.Serialize(new { server = server.Text.Trim(), port = (int)port.Value, id, name = targetName.Text }));
+            File.WriteAllText(settingsFile, JsonSerializer.Serialize(new { server = server.Text.Trim(), port = (int)port.Value, id, name = targetName.Text, useWebRtc = useWebRtc.Checked }));
             if (role.SelectedIndex == 1) TargetRecovery.Save(password.Text);
         }
         catch (Exception ex) { status.Text = "설정 저장 실패: " + ex.Message; return; }
@@ -203,7 +214,8 @@ sealed class MainForm : Form
             try
             {
                 status.Text = "Relay 서버 연결 중…";
-                await c.Open(server.Text.Trim(), (int)port.Value, new { type = "hello", role = targetMode ? "target" : "host", password = password.Text, id, name = targetName.Text, media = "webrtc-v1" }, RequestEmailCode, token);
+                DiagnosticLog.Write("connect", $"role={(targetMode ? "TARGET" : "HOST")} requested-media={RequestedMedia}");
+                await c.Open(server.Text.Trim(), (int)port.Value, new { type = "hello", role = targetMode ? "target" : "host", password = password.Text, id, name = targetName.Text, media = RequestedMedia }, RequestEmailCode, token);
                 connection = c; heartbeat.Start(); listing.Start(); capture.Start(); UpdateControls();
                 status.Text = targetMode ? "TARGET 연결 유지 중 · HOST 접속 시 화면과 키보드/마우스 제어가 허용됩니다." : "인증 완료 · TARGET을 선택하고 원격접속을 누르세요.";
                 if (!targetMode) await c.Send(new { type = "list" }, token);
@@ -307,6 +319,7 @@ sealed class MainForm : Form
                     monitors.Items.Clear();
                     foreach (var item in items) { monitors.Items.Add(item); if (item.Id == selectedId) monitors.SelectedItem = item; }
                     remoteMonitor = selectedId;
+                    serviceTarget = m.TryGetProperty("secure_desktop_control", out var secureControl) && secureControl.ValueKind == JsonValueKind.True;
                     if (restart)
                     {
                         ClearMonitorFrame();
@@ -327,6 +340,7 @@ sealed class MainForm : Form
                 try
                 {
                     var bitmap = FrameCodec.Decode(m.GetProperty("data").GetBytesFromBase64());
+                    desktopEpoch = m.TryGetProperty("desktop_epoch", out var epoch) && epoch.ValueKind == JsonValueKind.String ? epoch.GetString() : null;
                     var old = view.Image; view.Image = bitmap; old?.Dispose(); view.Invalidate();
                     lastFrameAt = Environment.TickCount64; receivedFrames++;
                     if (receivedFrames == 1 || captureError != null)
@@ -392,6 +406,7 @@ sealed class MainForm : Form
     }
     void EndSession()
     {
+        serviceTarget = false; desktopEpoch = null;
         monitors.Items.Clear(); remoteMonitor = pendingMonitor = null; activeMonitor = null;
         localMonitors = Array.Empty<MonitorInfo>(); monitorSubscribed = monitorSwitching = false;
         sessionGeneration++;
@@ -420,6 +435,11 @@ sealed class MainForm : Form
         if (!paired || targetMode || captureError != null) return;
         long age = Environment.TickCount64 - (lastFrameAt == 0 ? pairedAt : lastFrameAt);
         if (age < 10000) return;
+        if (!relayFrames)
+        {
+            ShowFrameProblem("WebRTC 화면이 10초 동안 도착하지 않았습니다.\n외부망의 NAT·방화벽 또는 TARGET 상태를 확인하세요. ‘연결 중지’ 후 ‘WebRTC 고속 화면’을 해제하고 서버에 다시 연결하면 TLS Relay로 화면을 받습니다.");
+            return;
+        }
         ShowFrameProblem(lastFrameAt == 0
             ? "TARGET에 연결됐지만 10초 동안 화면이 도착하지 않았습니다.\nTARGET 상태 표시줄과 client.log를 확인하세요."
             : "10초 동안 새 화면이 도착하지 않아 제어를 일시 중지했습니다.\nTARGET의 잠금·모니터·네트워크 상태를 확인하세요.");
@@ -547,7 +567,7 @@ sealed class MainForm : Form
 
     void ReportMediaFailure(WebRtcSession? session, Exception ex)
     {
-        string message = "WebRTC 미디어 오류: " + ex.Message;
+        string message = "WebRTC 미디어 오류: " + ex.Message + "\n‘연결 중지’ 후 ‘WebRTC 고속 화면’을 해제하고 서버에 다시 연결하세요.";
         DiagnosticLog.Write("webrtc", ex.GetType().Name + ": " + ex.Message);
         if (IsDisposed || Disposing) return;
         try
@@ -575,6 +595,7 @@ sealed class MainForm : Form
         if ((x < 0 || x > 1 || y < 0 || y > 1) && down != false && !view.Capture) return;
         var m = new Dictionary<string, object> { ["type"] = "input", ["action"] = "mouse", ["x"] = Math.Clamp(x, 0, 1), ["y"] = Math.Clamp(y, 0, 1) };
         if (remoteMonitor != null) m["monitor"] = remoteMonitor;
+        if (desktopEpoch != null) m["desktop_epoch"] = desktopEpoch;
         if (down.HasValue) { m["button"] = e.Button switch { MouseButtons.Left => "left", MouseButtons.Right => "right", _ => "middle" }; m["down"] = down.Value; }
         if (wheel != 0) m["wheel"] = wheel;
         await Send(m);

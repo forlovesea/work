@@ -125,6 +125,20 @@ static class Program
             ((Task)handler.Invoke(host, new object[] { doc.RootElement })!).GetAwaiter().GetResult();
         }
         var view = (PictureBox)typeof(MainForm).GetField("view", fields)!.GetValue(host)!;
+        var mediaChoice = (CheckBox)typeof(MainForm).GetField("useWebRtc", fields)!.GetValue(host)!;
+        mediaChoice.Checked = false;
+        Check((string)typeof(MainForm).GetProperty("RequestedMedia", fields)!.GetValue(host)! == "relay-jpeg",
+            "external network mode advertises relay JPEG at authentication");
+        mediaChoice.Checked = true;
+        Check((string)typeof(MainForm).GetProperty("RequestedMedia", fields)!.GetValue(host)! == "webrtc-v1",
+            "explicit high speed mode advertises WebRTC");
+        typeof(MainForm).GetField("running", fields)!.SetValue(host, true);
+        typeof(MainForm).GetMethod("UpdateControls", fields)!.Invoke(host, null);
+        Check(!mediaChoice.Enabled, "transport preference cannot change during a relay connection");
+        typeof(MainForm).GetField("running", fields)!.SetValue(host, false);
+        typeof(MainForm).GetMethod("UpdateControls", fields)!.Invoke(host, null);
+        Check(mediaChoice.Enabled, "transport preference can change after stopping");
+        mediaChoice.Checked = false;
         Receive(new { type = "paired" });
         Check((bool)typeof(MainForm).GetField("relayFrames", fields)!.GetValue(host)! &&
             typeof(MainForm).GetField("mediaSession", fields)!.GetValue(host) == null,
@@ -179,7 +193,18 @@ static class Program
         Receive(new { type = "frame", data = "", capture_error = "WebRTC desktop locked", monitor = primary.Id });
         Check(view.Image == null && ((RemoteView)view).Message.Contains("WebRTC desktop locked"),
             "WebRTC capture diagnostics clear stale video through the TLS control channel");
+        typeof(MainForm).GetField("relayFrames", fields)!.SetValue(host, true);
+        Receive(new { type = "frame", monitors = new[] { primary }, selected_monitor = primary.Id,
+            restart_media = true, secure_desktop_control = true, desktop_epoch = "locked" });
+        var sas = (Button)typeof(MainForm).GetField("secureAttention", fields)!.GetValue(host)!;
+        Check(sas.Enabled, "secure attention is available only for a service TARGET");
+        Check(view.Image == null, "secure desktop transition clears previous screen");
+        Receive(new { type = "frame", data = frame.Data, monitor = primary.Id, desktop_epoch = "locked" });
+        Check((string?)typeof(MainForm).GetField("desktopEpoch", fields)!.GetValue(host) == "locked",
+            "input desktop identity is taken from the displayed frame");
         Receive(new { type = "ended" });
+        Check(!sas.Enabled && typeof(MainForm).GetField("desktopEpoch", fields)!.GetValue(host) == null,
+            "session end clears secure desktop capability and identity");
         Check(view.Image == null, "session end clears displayed image");
         Check(monitorPicker.Items.Count == 0 && !monitorPicker.Enabled, "session end clears monitor list");
         // No FormClosed event for a form that was never shown.

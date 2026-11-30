@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.Net.Sockets;
 using System.Media;
 using TBC1000B.WinForms.Models;
@@ -699,7 +699,7 @@ public sealed class MainForm : Form
             }
             ResetModuleState();
             _systemName.Visible = false;
-            var options = new ConnectionOptions(_ip.Text.Trim(), snmpPort, _get.Text, _set.Text, _trap.Text, trapPort, _mode.Equals("Master", StringComparison.OrdinalIgnoreCase));
+            var options = new ConnectionOptions(_ip.Text.Trim(), snmpPort, _get.Text, _set.Text, _trap.Text, trapPort, !isSlave);
             ShowConnectionProgress($"1/3  SNMP 접속 시험 중...\r\n\r\n대상: {options.Address}:{options.Port}/UDP\r\n장비의 응답을 기다리고 있습니다."); _connect.Enabled = false; _connect.Text = "접속시험중";
             await _service.ConnectAsync(options, _lifetime.Token);
             UpdateConnectionProgress("2/3  SNMP 접속 성공\r\n\r\n3/3  축전지 시스템 정보를 수신 중입니다...\r\n초기 정보 수신이 끝나면 이 창은 자동으로 닫힙니다.");
@@ -786,6 +786,8 @@ public sealed class MainForm : Form
     {
         var normalized = (error ?? "").ToLowerInvariant(); var reason = normalized.Contains("10048") || normalized.Contains("address already in use") ? "선택한 UDP 포트를 다른 프로그램 또는 서비스가 이미 사용 중입니다." : normalized.Contains("10013") || normalized.Contains("permission") || normalized.Contains("access") ? "UDP 포트를 열 권한이 없거나 보안 정책에서 사용을 차단했습니다." : normalized.Contains("10049") || normalized.Contains("cannot assign requested address") ? "현재 PC에서 사용할 수 없는 수신 주소로 바인딩을 시도했습니다." : "운영체제에서 UDP 수신 포트를 열지 못했습니다.";
         var message = $"SNMP 접속은 정상이나 Trap 이벤트 수신 포트를 열지 못했습니다.\r\n\r\n수신 포트: 0.0.0.0:{_trapPort.Text.Trim()}/UDP\r\n원인: {reason}\r\n상세 오류: {(!string.IsNullOrWhiteSpace(error) ? error : "원인 정보 없음")}\r\n\r\n영향\r\n주기적인 SNMP 상태 조회는 계속되지만 실시간 알람/복구 Trap은 수신할 수 없습니다.\r\n\r\n확인 및 조치 방법\r\n1. Windows SNMP Trap 서비스 또는 동일 포트를 쓰는 프로그램을 종료합니다.\r\n2. 다른 UDP Trap Port를 사용한다면 장비의 Trap 목적지 포트도 동일하게 변경합니다.\r\n3. Windows 방화벽에서 해당 UDP 포트의 인바운드 수신을 허용합니다.\r\n4. 권한 오류가 계속되면 관리자 권한 및 보안 정책을 확인합니다.\r\n5. 조치 후 프로그램 접속을 종료하고 다시 시작합니다.\r\n\r\nHOST의 TRAP 포트 점유 해제 방법\r\n관리자 권한으로 PowerShell을 실행한 후 아래 명령을 입력합니다.\r\n\r\nSet-Service SNMPTRAP -StartupType Disabled\r\nStop-Service SNMPTRAP\r\nStop-Process -Name \"MgWTrap3\" -Force\r\n\r\n※ 위 명령은 Windows SNMP Trap 서비스를 중지·비활성화하고 MgWTrap3 프로세스를 강제 종료합니다.";
+        if (_mode == "일반모드")
+            message = "일반모드에서는 Trap 수신 Port를 프로그램별로 다르게 지정해서 사용해야 합니다.\r\n각 장비의 Trap 목적지 포트도 해당 프로그램의 수신 Port와 동일하게 설정하세요.\r\n\r\n" + message;
         using var dialog = new Form
         {
             Text = "Trap 수신 포트 실패 - 제한 기능 및 조치 안내",

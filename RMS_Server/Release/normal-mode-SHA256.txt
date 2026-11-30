@@ -1,0 +1,8 @@
+﻿
+Algorithm Hash                                                             Path                                                                                                             
+--------- ----                                                             ----                                                                                                             
+SHA256    A6C64268FBE26B8E84527D593E6507D1284F5FB29C9310A2F3AA8E945EBA2D05 C:\Users\Administrator\Downloads\proj\GITHUB\work\RMS_Server\Release\TBC1000B_Monitor_v3.2.9.exe                 
+SHA256    77988164DC005F9914F98DED29846CEDB056E771947D7A27147A9DBA83C8ECEA C:\Users\Administrator\Downloads\proj\GITHUB\work\RMS_Server\TBC1000B.WinForms\Final\TBC1000B_Monitor_v3.2.19.exe
+
+
+

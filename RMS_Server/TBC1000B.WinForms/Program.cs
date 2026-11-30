@@ -1,4 +1,4 @@
-namespace TBC1000B.WinForms;
+﻿namespace TBC1000B.WinForms;
 
 internal static class Program
 {
@@ -28,7 +28,7 @@ internal static class Program
             var path = Path.GetFullPath(args[1]);
             if (!File.Exists(path)) { MessageBox.Show($"프로파일 파일이 없습니다.\n{path}", "실행 오류", MessageBoxButtons.OK, MessageBoxIcon.Error); return; }
             var loaded = new Services.ProfileStore(Path.GetDirectoryName(path)!).Load(path);
-            var mode = args.Skip(2).FirstOrDefault(a => a is "Master" or "Slave") ?? "Master";
+            var mode = args.Skip(2).FirstOrDefault(a => a is "Master" or "Slave" or "일반모드") ?? "Master";
             if (masterRunning && mode == "Master") mode = "Slave";
             Application.Run(new Views.MainForm(mode, loaded)); return;
         }

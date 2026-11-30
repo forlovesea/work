@@ -1,0 +1,22 @@
+﻿TBC1000B 일반모드 릴리스 (2026-11-30)
+
+Python: v3.2.9 / Release\TBC1000B_Monitor_v3.2.9.exe
+WinForms: v3.2.19 / TBC1000B.WinForms\Final\TBC1000B_Monitor_v3.2.19.exe
+
+일반모드는 Master/Slave 등록 없이 직접 SNMP 조회와 Trap 수신을 수행합니다.
+여러 인스턴스를 실행할 때 각 프로그램의 Trap 수신 포트를 다르게 지정하고,
+각 장비의 Trap 목적지 포트도 동일하게 설정하십시오.
+WinForms 실행에는 .NET 8 Desktop Runtime x64가 필요합니다.
+
+검증:
+- Python 일반모드 UI 생성/종료, forced_slave 상황에서 일반모드 유지,
+  Master 등록 미실행, Trap 포트 입력 가능 확인.
+- Python 이벤트 기록 테스트 10개 통과.
+- WinForms 이벤트 기록 검사 43개 통과.
+- WinForms SNMP GET/SET, SOC/EPO, Trap/Fault, Huawei MIB, XLSX,
+  프로파일, Master/Slave 로컬 가상 장비 통합시험 통과.
+- 실제 장비 연결 시험은 수행하지 않았습니다.
+
+Python v3.2.8 소스의 내부 버전을 v3.2.9로 갱신하고 동일한 v3.2.9 소스를 추가했습니다.
+Python 새 빌드 설정은 v3.2.9 소스를 사용합니다.
+WinForms 기존 Final 산출물은 artifacts 아래 previous-Final에 보관됩니다.

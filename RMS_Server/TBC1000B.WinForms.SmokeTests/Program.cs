@@ -169,6 +169,7 @@ using var controlAgent = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)); v
 var controlValues = new Dictionary<string, (SnmpDataType Type, long Value)> {
     ["1.3.6.1.2.1.1.3.0"] = (SnmpDataType.TimeTicks, 1234), ["1.3.6.1.4.1.2011.6.164.1.17.2.1.13.96"] = (SnmpDataType.Gauge32, 50),
     ["1.3.6.1.4.1.2011.6.164.1.17.2.1.29.96"] = (SnmpDataType.Integer, 1), ["1.3.6.1.4.1.2011.6.164.1.17.2.1.30.96"] = (SnmpDataType.Gauge32, 90), ["1.3.6.1.4.1.2011.6.164.1.1.2.4.0"] = (SnmpDataType.Integer, 0) };
+controlValues[DeviceFeatureSupport.EpoPrepareOid] = (SnmpDataType.Integer, 1);
 var controlSetHistory = new System.Collections.Concurrent.ConcurrentQueue<(string Oid, long Value)>();
 var controlAgentTask = Task.Run(async () =>
 {
@@ -178,6 +179,8 @@ var controlAgentTask = Task.Run(async () =>
         if (request.PduType == SnmpCodec.SetRequest) { foreach (var variable in request.Variables) { var parsed = long.Parse(variable.DisplayValue); controlValues[variable.Oid] = (variable.Type, parsed); controlSetHistory.Enqueue((variable.Oid, parsed)); } responseVariables = request.Variables.ToArray(); }
         else if (request.PduType == SnmpCodec.GetBulkRequest && request.Variables[0].Oid == "1.3.6.1.4.1.2011.6.164.1.18.1") responseVariables = [new SnmpVariable("1.3.6.1.4.1.2011.6.164.1.18.1.1.2.1", SnmpDataType.OctetString, "31001"), new SnmpVariable("1.3.6.1.4.1.2011.6.164.1.18.1.1.4.1", SnmpDataType.Integer, 1)];
         else if (request.PduType == SnmpCodec.GetBulkRequest && request.Variables[0].Oid == "1.3.6.1.4.1.2011.6.164.1.18.2") responseVariables = [new SnmpVariable("1.3.6.1.4.1.2011.6.164.1.18.2.1.3.1", SnmpDataType.Integer, 4)];
+        else if (request.PduType == SnmpCodec.GetBulkRequest && (request.Variables[0].Oid == "1.3.6.1.4.1.2011.6.164.1.17.2" || request.Variables[0].Oid == DeviceFeatureSupport.EpoTableRoot))
+            responseVariables = controlValues.Where(pair => pair.Key.StartsWith(request.Variables[0].Oid + ".", StringComparison.Ordinal)).Select(pair => new SnmpVariable(pair.Key, pair.Value.Type, pair.Value.Value)).ToArray();
         else if (request.PduType == SnmpCodec.GetBulkRequest) responseVariables = [new SnmpVariable("1.3.6.1.6.3.999.0", SnmpDataType.Null, null)];
         else responseVariables = request.Variables.Select(v => controlValues.TryGetValue(v.Oid, out var stored) ? new SnmpVariable(v.Oid, stored.Type, stored.Value) : new SnmpVariable(v.Oid, SnmpDataType.Null, null)).ToArray();
         var responsePacket = SnmpCodec.EncodeRequest(request.Community, SnmpCodec.Response, request.RequestId, responseVariables); await controlAgent.SendAsync(responsePacket, responsePacket.Length, packet.RemoteEndPoint);
@@ -186,10 +189,13 @@ var controlAgentTask = Task.Run(async () =>
 await using (var controlService = new SnmpMonitorService())
 {
     var successfulPollSnapshots = 0;
+    var controlsReady = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+    controlService.SnapshotChanged += (_, state) => { if (DeviceFeatureSupport.SocSupported(state) && state.EpoSupported) controlsReady.TrySetResult(); };
     controlService.SnapshotChanged += (_, state) => { if (state.Connection == ConnectionState.Connected && state.ConsecutiveFailures == 0) Interlocked.Increment(ref successfulPollSnapshots); };
     using var trapPortProbe = new UdpClient(new IPEndPoint(IPAddress.Loopback, 0)); var reconnectTrapPort = ((IPEndPoint)trapPortProbe.Client.LocalEndPoint!).Port; trapPortProbe.Dispose();
     var reconnectOptions = new ConnectionOptions("127.0.0.1", controlEndpoint.Port, "read", "write", "trap", reconnectTrapPort, true);
     await controlService.ConnectAsync(reconnectOptions, CancellationToken.None);
+    await controlsReady.Task.WaitAsync(TimeSpan.FromSeconds(5));
     await controlService.SetChargeLimitAsync(75, CancellationToken.None); if (await controlService.GetChargeLimitAsync(CancellationToken.None) != 75) throw new Exception("충전전류 제한 서비스 검증 실패");
     await controlService.SetSocChargeLimitAsync(2, 95, CancellationToken.None); if (await controlService.GetSocChargeLimitAsync(CancellationToken.None) != (2, 95)) throw new Exception("SOC 제한 서비스 검증 실패");
     await controlService.SetSocChargeLimitAsync(1, null, CancellationToken.None); if ((await controlService.GetSocChargeLimitAsync(CancellationToken.None)).Enabled != 1) throw new Exception("SOC 미사용 서비스 검증 실패");

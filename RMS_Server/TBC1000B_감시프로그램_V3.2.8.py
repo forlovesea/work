@@ -1,4 +1,4 @@
-r"""
+﻿r"""
 *실행프로그램 명령어
  cd D:\proj\GIT_HUB\work\RMS_Server
  pyinstaller --clean --noconsole --onefile --icon=./battery#2.ico --collect-all PySide6 --name TBC1000B_감시프로그램_V2.0.8 TBC1000B_감시프로그램_V2.0.8.py
@@ -156,7 +156,7 @@ APP_NAME = "TBC1000B-NDA1/IoT Gateway Battery Monitoring System(Base SNMPv2)"
 
 VERSION_MAJOR = 3
 VERSION_MINOR = 2
-VERSION_PATCH = 8
+VERSION_PATCH = 9
 
 APP_VERSION = f"v{VERSION_MAJOR}.{VERSION_MINOR}.{VERSION_PATCH}"
 #########################################################################################################################
@@ -1090,20 +1090,21 @@ class ProfileDialog(QDialog):
         mode_layout.addWidget(QLabel("동작 모드:"))
 
         self.mode_combo = QComboBox()
-        self.mode_combo.addItems(["Master", "Slave"])
+        self.mode_combo.addItems(["일반모드", "Master", "Slave"])
+        self.mode_combo.setCurrentText("Master")
         mode_layout.addWidget(self.mode_combo)
 
         # =========================
         # 🔥 Master 존재 시 강제 Slave
         # =========================
-        if self.master_profile_path:
+        if self.master_profile_path or self.forced_slave:
+            self.mode_combo.removeItem(self.mode_combo.findText("Master"))
             self.mode_combo.setCurrentText("Slave")
-            self.mode_combo.setEnabled(False)
             self.forced_slave = True
 
             msg = QMessageBox(self)
             msg.setWindowTitle("안내")
-            msg.setText("이미 Master가 실행 중입니다.\nSlave 모드로 실행됩니다.")
+            msg.setText("이미 다른 인스턴스가 실행 중입니다.\nSlave 또는 일반모드를 선택할 수 있습니다.")
             msg.setIcon(QMessageBox.Information)
 
             # 🔥 버튼 추가
@@ -1195,14 +1196,15 @@ class ProfileDialog(QDialog):
         form.addRow("설치 장소:", self.site_edit)
         form.addRow("시스템 이름:", self.system_edit)
         
-        self.mode_combo = QComboBox()
-        self.mode_combo.addItems(["Master", "Slave"])
+        selected_mode = self.mode_combo.currentText()
+        self.new_mode_combo = QComboBox()
+        self.new_mode_combo.addItems(
+            ["일반모드", "Slave"] if self.forced_slave else ["일반모드", "Master", "Slave"]
+        )
+        self.new_mode_combo.setCurrentText(selected_mode)
         
         # 🔥 강제 Slave 모드 처리
-        if self.forced_slave:
-            self.mode_combo.setCurrentText("Slave")
-            self.mode_combo.setEnabled(False)
-        form.addRow("동작 모드:", self.mode_combo)
+        form.addRow("동작 모드:", self.new_mode_combo)
         
         buttons = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
         form.addWidget(buttons)
@@ -1218,9 +1220,7 @@ class ProfileDialog(QDialog):
                 return
 
             #self.new_profile_data = (site, system)
-            mode = self.mode_combo.currentText()
-            if self.forced_slave:
-                mode = "Slave"
+            mode = self.new_mode_combo.currentText()
             dprint("DEBUG",f"#2 mode:{mode} forced_slave:{self.forced_slave}")
             self.selected_mode = mode
             
@@ -1232,10 +1232,7 @@ class ProfileDialog(QDialog):
         dprint("DEBUG","on_new_profile_ok-start")
         site = self.site_edit.text()
         system = self.system_edit.text()
-        mode = self.mode_combo.currentText()
-
-        if self.forced_slave:
-            mode = "Slave"
+        mode = self.new_mode_combo.currentText()
 
         self.new_profile_data = (site, system, mode, self.forced_slave)
 
@@ -2135,14 +2132,15 @@ class BatteryMonitorUI(QMainWindow):
         self.total_capacity = None
         self.group_soh = None
 
-        if forced_slave:
+        if forced_slave and self.mode == "Master":
             self.mode = "Slave"
 
         self.is_master = (self.mode == "Master")
-        self.is_slave = not self.is_master
+        self.is_slave = (self.mode == "Slave")
+        self.is_normal = (self.mode == "일반모드")
 
         self.setWindowIcon(QIcon(resource_path("battery#3.ico")))
-        mode_text = "MASTER" if self.is_master else "SLAVE"
+        mode_text = "일반모드" if self.is_normal else self.mode.upper()
         self.setWindowTitle(f"{APP_NAME} {APP_VERSION}  ({mode_text})")
 
         dprint("DEBUG","👉 FINAL mode:", self.mode)
@@ -2370,6 +2368,11 @@ class BatteryMonitorUI(QMainWindow):
             )
             self.trap_port_edit.editingFinished.connect(
                 self.on_slave_trap_port_changed
+            )
+        elif self.is_normal:
+            self.trap_port_edit.setToolTip(
+                "일반모드에서는 프로그램별로 서로 다른 Trap 수신 포트를 지정하세요.\n"
+                "장비의 Trap 목적지 포트도 해당 수신 포트와 동일하게 설정해야 합니다."
             )
         # =========================
         # 📊 시스템 리소스 타이머 (필수)
@@ -3128,6 +3131,12 @@ class BatteryMonitorUI(QMainWindow):
             "4. 권한 오류가 계속되면 관리자 권한 및 보안 정책을 확인합니다.<br>"
             "5. 조치 후 프로그램 접속을 종료하고 다시 시작합니다."
         )
+        if self.is_normal:
+            message = (
+                "일반모드에서는 Trap 수신 Port를 프로그램별로 다르게 지정해야 합니다.<br>"
+                "각 장비의 Trap 목적지 포트도 해당 프로그램의 수신 Port와 동일하게 설정하세요.<br><br>"
+                + message
+            )
         self.show_timed_guide_message(
             "Trap 수신 포트 실패 - 제한 기능 및 조치 안내",
             message,
@@ -3219,7 +3228,7 @@ class BatteryMonitorUI(QMainWindow):
             self.settings.setValue("get_comm", get_comm)
             self.settings.setValue("set_comm", set_comm)
             self.settings.setValue("trap_comm", trap_comm)
-            if self.is_master:
+            if not self.is_slave:
                 self.settings.setValue("trap_port", trap_port)
             
             # Slave의 0 값은 자동 할당, 51000~52000 값은 수동 지정으로 처리
@@ -3296,13 +3305,13 @@ class BatteryMonitorUI(QMainWindow):
             # ============================
             # 🔥 Master / Slave 분기
             # ============================
-            if self.is_master:
+            if not self.is_slave:
 
                 print(
                     #f"[TRAP TEST] Master 모드: UDP {trap_port} 직접 수신 시작",
                     flush=True
                 )
-                dprint("DEBUG",f"🔥 MASTER: Trap listen {trap_port}")
+                dprint("DEBUG",f"🔥 {self.mode}: Trap listen {trap_port}")
                 # 기존 SNMP Trap 수신
                 self.trap_thread = SNMPTrapThread(
                     listen_ip="0.0.0.0",

@@ -1,4 +1,4 @@
-namespace TBC1000B.WinForms.Views;
+﻿namespace TBC1000B.WinForms.Views;
 
 using TBC1000B.WinForms.Models;
 using TBC1000B.WinForms.Services;
@@ -45,9 +45,10 @@ public sealed class ProfileDialog : Form
         modePanel.Controls.Add(new Label { Text = "동작 모드:", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleLeft });
         _mode.Dock = DockStyle.Fill;
         _mode.DropDownStyle = ComboBoxStyle.DropDownList;
-        _mode.Items.AddRange(["Master", "Slave"]);
+        _mode.Items.AddRange(_forcedSlave ? ["일반모드", "Slave"] : ["일반모드", "Master", "Slave"]);
         _mode.SelectedItem = _forcedSlave ? "Slave" : "Master";
-        _mode.Enabled = !_forcedSlave;
+        // Normal mode remains available even while a Master is running.
+        _mode.SelectedIndexChanged += (_, _) => ReloadProfiles();
         modePanel.Controls.Add(_mode);
         root.Controls.Add(modePanel, 0, 2);
 
@@ -96,7 +97,7 @@ public sealed class ProfileDialog : Form
     private void ShowForcedSlaveNotice()
     {
         using var notice = new Form { Text = "안내", StartPosition = FormStartPosition.CenterParent, FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false, MinimizeBox = false, ShowInTaskbar = false, ClientSize = new Size(340, 115), Font = Font };
-        notice.Controls.Add(new Label { Text = "이미 Master가 실행 중입니다.\r\nSlave 모드로 실행됩니다.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter });
+        notice.Controls.Add(new Label { Text = "이미 Master가 실행 중입니다.\r\nSlave 또는 일반모드를 선택할 수 있습니다.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter });
         var timer = new System.Windows.Forms.Timer { Interval = 3000 }; timer.Tick += (_, _) => { timer.Stop(); notice.Close(); }; notice.FormClosed += (_, _) => timer.Dispose(); timer.Start(); notice.ShowDialog(this);
     }
     private sealed record ProfileItem(string Path) { public override string ToString() => System.IO.Path.GetFileName(Path); }

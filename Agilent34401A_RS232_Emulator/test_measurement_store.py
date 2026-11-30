@@ -11,6 +11,30 @@ from measurement_store import MeasurementStore
 
 
 class MeasurementStoreTests(unittest.TestCase):
+    def test_fifteen_hour_dataset_has_bounded_plot_and_indexed_bounds(self):
+        # 500 ms x 108,000 samples = 15 hours; accelerated, not a hardware soak.
+        for index in range(108_000):
+            self.store.append(self.first_time + timedelta(milliseconds=500 * index),
+                              float(index % 11))
+        self.assertEqual(self.store.count(), 108_000)
+        steps = []
+        self.store.connection.set_progress_handler(lambda: steps.append(1) or 0, 100)
+        bounds = self.store.bounds()
+        self.store.connection.set_progress_handler(None, 0)
+        self.assertEqual(bounds, (self.first_time,
+                                 self.first_time + timedelta(milliseconds=500 * 107_999)))
+        self.assertLess(len(steps), 10, "bounds must not scan the accumulated records")
+        plotted = self.store.plot_range(*bounds)
+        self.assertLessEqual(len(plotted), 2000)
+        self.assertEqual(min(value for _, value in plotted), 0)
+        self.assertEqual(max(value for _, value in plotted), 10)
+
+    def test_nonfinite_values_do_not_change_database(self):
+        for voltage in (float("nan"), float("inf"), -float("inf")):
+            with self.assertRaises(ValueError):
+                self.store.append(self.first_time, voltage)
+        self.assertEqual(self.store.count(), 0)
+
     def setUp(self):
         self.temporary_directory = tempfile.TemporaryDirectory()
         self.addCleanup(self.temporary_directory.cleanup)

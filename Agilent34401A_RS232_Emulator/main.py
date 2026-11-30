@@ -1,4 +1,7 @@
 import os
+import logging
+import math
+from logging.handlers import RotatingFileHandler
 import queue
 import sqlite3
 import threading
@@ -22,8 +25,11 @@ MAX_MEASUREMENT_RECOVERY_ATTEMPTS = 3
 MAX_ERROR_QUEUE_DRAIN = 32
 SERIAL_RECOVERY_SETTLE_SECONDS = 0.25
 DISK_USAGE_REFRESH_MS = 30_000
-APP_VERSION = "v1.0.2"
-RELEASE_DATE = "2026-11-26"
+MAX_EVENTS_PER_TICK = 200
+MAX_RESPONSE_BYTES = 256
+LOGGER = logging.getLogger(__name__)
+APP_VERSION = "v1.0.3"
+RELEASE_DATE = "2026-11-30"
 
 
 def get_recording_directory():
@@ -837,7 +843,8 @@ class AgilentLogger:
                 self._measure_with_instrument(
                     instrument, port, interval_ms, timeout_seconds
                 )
-        except (serial.SerialException, TimeoutError, ValueError) as error:
+        except (OSError, serial.SerialException, TimeoutError, ValueError) as error:
+            LOGGER.exception("Measurement worker stopped")
             if not (
                 getattr(self, "disconnect_requested", False)
                 and self.stop_event.is_set()
@@ -857,7 +864,7 @@ class AgilentLogger:
             command = b"MEAS:VOLT:DC?\n"
             instrument.write(command)
             self.events.put(("raw", ("TX", command)))
-            response_bytes = instrument.readline()
+            response_bytes = instrument.readline(MAX_RESPONSE_BYTES)
             self.events.put(("raw", ("RX", response_bytes)))
             if not response_bytes:
                 if self.stop_event.is_set():
@@ -884,10 +891,14 @@ class AgilentLogger:
                 continue
 
             response = response_bytes.decode("ascii", errors="replace").strip()
+            if not response_bytes.endswith(b"\n"):
+                raise ValueError(f"불완전하거나 너무 긴 측정 응답: {response!r}")
             try:
                 voltage = float(response)
             except ValueError as error:
                 raise ValueError(f"계측기에서 숫자가 아닌 응답을 받았습니다: {response}") from error
+            if not math.isfinite(voltage):
+                raise ValueError(f"유효하지 않은 측정값: {response}")
 
             recovery_attempts = 0
             self.events.put(("sample", (datetime.now(), voltage)))
@@ -993,7 +1004,7 @@ class AgilentLogger:
         command = b"SYST:ERR?\n"
         instrument.write(command)
         self.events.put(("raw", ("TX", command)))
-        response_bytes = instrument.readline()
+        response_bytes = instrument.readline(MAX_RESPONSE_BYTES)
         self.events.put(("raw", ("RX", response_bytes)))
         if not response_bytes:
             if self.stop_event.is_set() or getattr(self, "disconnect_requested", False):
@@ -1011,10 +1022,22 @@ class AgilentLogger:
         self.status_var.set("측정 중지 중...")
 
     def process_events(self):
+        # A plotting/Tk exception must never permanently disconnect the consumer
+        # from the serial worker (which would keep filling the event queue).
+        try:
+            self._process_events()
+        except Exception:
+            LOGGER.exception("Event processing failed")
+            self.stop_event.set()
+            self.status_var.set("화면/기록 처리 오류로 측정을 중지합니다. 진단 로그를 확인하세요.")
+        finally:
+            self.root.after(100, self.process_events)
+
+    def _process_events(self):
         changed = False
         raw_lines = []
         try:
-            while True:
+            for _ in range(MAX_EVENTS_PER_TICK):
                 event, payload = self.events.get_nowait()
                 if event == "raw":
                     direction, data = payload
@@ -1026,6 +1049,7 @@ class AgilentLogger:
                     try:
                         self.store.append(timestamp, voltage)
                     except (OSError, sqlite3.Error) as error:
+                        LOGGER.exception("Measurement storage failed")
                         self.stop_event.set()
                         self.storage_error_reported = True
                         self.storage_error_message = str(error)
@@ -1059,6 +1083,7 @@ class AgilentLogger:
                         try:
                             self.store.flush()
                         except sqlite3.Error as error:
+                            LOGGER.exception("Final measurement commit failed")
                             if not self.storage_error_reported:
                                 self.storage_error_reported = True
                                 self.storage_error_message = str(error)
@@ -1114,7 +1139,6 @@ class AgilentLogger:
         elif self.store is not None:
             self.update_history_scrollbar()
         self.update_elapsed_time()
-        self.root.after(100, self.process_events)
 
     def clear_raw_log(self):
         self.raw_text.delete("1.0", tk.END)
@@ -1542,6 +1566,10 @@ class AgilentLogger:
                     self.status_var.set(f"COM 응답 대기 종료 중 오류: {error}")
             self.root.after(100, self.close)
             return
+        # The worker may have exited with samples still waiting for persistence.
+        if not self.events.empty():
+            self.root.after(100, self.close)
+            return
         if self.history_update_after is not None:
             self.root.after_cancel(self.history_update_after)
             self.history_update_after = None
@@ -1566,7 +1594,18 @@ class AgilentLogger:
 
 
 def main():
+    log_directory = Path(os.environ.get("LOCALAPPDATA", str(Path.home()))) / "Agilent34401A" / "Logs"
+    log_directory.mkdir(parents=True, exist_ok=True)
+    handler = RotatingFileHandler(
+        log_directory / "application.log", maxBytes=2_000_000,
+        backupCount=3, encoding="utf-8",
+    )
+    logging.basicConfig(level=logging.INFO, handlers=[handler],
+                        format="%(asctime)s %(levelname)s %(threadName)s %(message)s")
     root = tk.Tk()
+    root.report_callback_exception = lambda kind, value, traceback: LOGGER.error(
+        "Tk callback failed", exc_info=(kind, value, traceback)
+    )
     AgilentLogger(root)
     root.mainloop()
 

@@ -165,7 +165,7 @@ class FakeInstrument:
     def flush(self):
         pass
 
-    def readline(self):
+    def readline(self, size=-1):
         response = self.responses.pop(0) if self.responses else b""
         if response and (
             self.stop_on_response or response == self.stop_response
@@ -175,6 +175,38 @@ class FakeInstrument:
 
 
 class RawSerialDataTests(unittest.TestCase):
+    def test_invalid_measurements_stop_without_emitting_samples(self):
+        for response in (b"nan\n", b"inf\n", b"1e999\n", b"1.23"):
+            with self.subTest(response=response), self.assertLogs(main.LOGGER, "ERROR"):
+                _, events, _ = self.run_measurement(response)
+            self.assertFalse(any(event == "sample" for event, _ in events))
+            self.assertTrue(any(event == "error" for event, _ in events))
+            self.assertEqual(events[-1], ("stopped", None))
+
+    def test_event_failure_stops_worker_and_keeps_polling(self):
+        app = self.make_logger()
+        app.root = Mock()
+        app.status_var = Mock()
+        app._process_events = Mock(side_effect=ValueError("chart failure"))
+        with self.assertLogs(main.LOGGER, "ERROR"):
+            app.process_events()
+        self.assertTrue(app.stop_event.is_set())
+        app.root.after.assert_called_once_with(100, app.process_events)
+
+    def test_event_backlog_yields_to_ui(self):
+        app = self.make_logger()
+        app.root = Mock()
+        app.status_var = Mock()
+        app.disconnect_requested = False
+        app.store = None
+        app.update_elapsed_time = Mock()
+        for _ in range(main.MAX_EVENTS_PER_TICK + 10):
+            app.events.put(("status", "measuring"))
+        app.process_events()
+        self.assertEqual(app.events.qsize(), 10)
+        self.assertEqual(app.status_var.set.call_count, main.MAX_EVENTS_PER_TICK)
+        app.root.after.assert_called_once_with(100, app.process_events)
+
     def make_logger(self):
         logger = main.AgilentLogger.__new__(main.AgilentLogger)
         logger.events = queue.Queue()

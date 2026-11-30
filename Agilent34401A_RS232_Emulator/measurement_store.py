@@ -46,6 +46,8 @@ class MeasurementStore:
         self.last_commit = time.monotonic()
 
     def append(self, timestamp, voltage):
+        if not math.isfinite(voltage):
+            raise ValueError("Measurement voltage must be finite")
         cursor = self.connection.execute(
             "INSERT INTO measurements(timestamp, voltage) VALUES (?, ?)",
             (timestamp.isoformat(timespec="microseconds"), voltage),
@@ -120,7 +122,8 @@ class MeasurementStore:
 
     def bounds(self):
         row = self.connection.execute(
-            "SELECT MIN(timestamp), MAX(timestamp) FROM measurements"
+            "SELECT (SELECT timestamp FROM measurements ORDER BY timestamp LIMIT 1), "
+            "(SELECT timestamp FROM measurements ORDER BY timestamp DESC LIMIT 1)"
         ).fetchone()
         if row[0] is None:
             return None

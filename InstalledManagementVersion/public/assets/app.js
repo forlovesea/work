@@ -174,7 +174,7 @@ async function extendSession(automatic = false) {
         updateSessionTimer(result.session_remaining);
         if (!automatic) sessionMessage.textContent = '세션이 연장되었습니다.';
     } catch (error) {
-        if (!automatic) sessionMessage.textContent = error.message;
+        sessionMessage.textContent = error.message;
     } finally {
         sessionExtensionPending = false;
         extendSessionButton.disabled = false;
@@ -266,6 +266,7 @@ let displayedFilterParams = {};
 let isLoadingRecords = false;
 let isMutatingRecords = false;
 let editingRecordId = null;
+let editingRevision = null;
 let editReturnPosition = null;
 let csrfToken = '';
 let canDeleteActivity = false;
@@ -314,6 +315,7 @@ async function deleteActivityLog(all = false) {
 }
 
 function showLogin(message = '', isError = false) {
+    setConnectionAdmin(false);
     lastSessionActivityRequest = 0;
     setRecordDeletePermission(false);
     clearInterval(sessionTimer);
@@ -354,6 +356,10 @@ async function authenticatedFetch(url, options = {}) {
             'X-CSRF-Token': csrfToken,
         },
     });
+    if (response.status === 403) {
+        const denied = await response.clone().json().catch(() => ({}));
+        if (denied.access_blocked) showLogin(denied.error, true);
+    }
     if (response.status === 401) {
         showLogin('로그인 세션이 만료되었습니다. 다시 로그인해 주세요.', true);
     }
@@ -374,6 +380,7 @@ async function bootstrapSession() {
             return;
         }
         csrfToken = result.csrf_token;
+        setConnectionAdmin(result.can_manage_connections);
         setActivityPermission(result.can_delete_activity);
         setRecordDeletePermission(result.can_delete_records);
         setContactPrivacy(result.contacts_restricted);
@@ -1863,6 +1870,7 @@ function startEditingRecord(record, returnToQuery = false) {
     renderRackModules(record.rack_count, record.module_counts, record.rack_names);
     previousRecordSelect.value = '';
     setEditMode(record.id);
+    editingRevision = Number(record.revision);
     fillAdditionalFields(record);
     setFormMessage(`${record.visit_date} ${record.device_name} 기록을 수정 중입니다.`);
     setActiveTab('entry');
@@ -2252,6 +2260,7 @@ loginForm.addEventListener('submit', async (event) => {
             throw new Error(result.error || '로그인하지 못했습니다.');
         }
         csrfToken = result.csrf_token;
+        setConnectionAdmin(result.can_manage_connections);
         setActivityPermission(result.can_delete_activity);
         setRecordDeletePermission(result.can_delete_records);
         setContactPrivacy(result.contacts_restricted);
@@ -2533,6 +2542,7 @@ recordForm.addEventListener('submit', async (event) => {
         if (isEditing) {
             payload.action = 'update_record';
             payload.id = editingRecordId;
+            payload.revision = editingRevision;
         } else if (payload.site_name || payload.address) {
             setFormMessage('기존 기록의 설치장소와 주소를 확인하고 있습니다.');
             const checkResponse = await authenticatedFetch('api.php?date_mode=all', {

@@ -1951,3 +1951,9 @@ h2 {
     .popup-status { font-size: 12px; }
     .popup-heading { position: sticky; top: 0; z-index: 1; background: #fff; }
 }
+.connection-admin { margin-bottom: 20px; }
+.connection-admin > p { color: #526278; }
+.connection-table-scroll { overflow-x: auto; margin-top: 12px; }
+.connection-table-scroll table { width: 100%; border-collapse: collapse; }
+.connection-table-scroll th, .connection-table-scroll td { padding: 10px; text-align: left; border-bottom: 1px solid #dce3ee; white-space: nowrap; }
+.connection-table-scroll input[type="checkbox"] { width: 22px; height: 22px; }

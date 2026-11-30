@@ -1,6 +1,7 @@
 <?php
 declare(strict_types=1);
 require_once dirname(__DIR__) . '/lib/contact-privacy.php';
+require_once dirname(__DIR__) . '/lib/connections.php';
 header('Content-Type: text/html; charset=utf-8');
 header('Cache-Control: no-store');
 header('Referrer-Policy: no-referrer');
@@ -10,6 +11,10 @@ $token = $_POST['token'] ?? $_GET['token'] ?? '';
 $message = '유효하지 않거나 만료된 승인 링크입니다.';
 $approval = false;
 try {
+    if (connectionBlocked()) {
+        http_response_code(403);
+        exit('관리자가 접속을 금지한 IP입니다.');
+    }
     if (is_string($token) && preg_match('/^[a-f0-9]{64}$/', $token)) {
         $database = contactApprovalDatabase();
         $query = $database->prepare('SELECT id, purpose, record_ids, approved_at FROM contact_approvals WHERE token_hash = ? AND expires_at > ? AND consumed_at IS NULL');

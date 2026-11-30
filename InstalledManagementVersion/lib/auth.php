@@ -1,6 +1,8 @@
 <?php
 declare(strict_types=1);
 
+require_once __DIR__ . '/connections.php';
+
 const DEFAULT_APP_PASSWORD = 'jjh1234';
 const SECONDARY_APP_PASSWORD = 'pantech';
 
@@ -75,7 +77,7 @@ function isAppAuthenticated(): bool
 {
     if (($_SESSION['app_authenticated'] ?? false) !== true) return false;
     if (!isset($_SESSION['app_expires_at'])) extendAppSession();
-    if ($_SESSION['app_expires_at'] <= time()) {
+    if ($_SESSION['app_expires_at'] <= time() || !connectionValid()) {
         $_SESSION = [];
         return false;
     }
@@ -85,6 +87,9 @@ function isAppAuthenticated(): bool
 function extendAppSession(): void
 {
     $_SESSION['app_expires_at'] = time() + max(1, (int) ini_get('session.gc_maxlifetime'));
+    if (!empty($_SESSION['connection_id'])) {
+        connectionDatabase()->prepare('UPDATE connections SET expires_at = ? WHERE id = ?')->execute([$_SESSION['app_expires_at'], $_SESSION['connection_id']]);
+    }
 }
 
 function appSessionRemaining(): int

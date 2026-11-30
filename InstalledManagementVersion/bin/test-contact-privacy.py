@@ -59,6 +59,11 @@ class Client:
         self.csrf = ''
 
     def call(self, path='api.php', payload=None, expected=200, json_response=True):
+        # Existing scenarios edit a freshly loaded record. Explicit revisions test stale edits.
+        if payload is not None and payload.get('action') == 'update_record' and 'revision' not in payload:
+            records = self.call('api.php?date_mode=all')['records']
+            revision = next(record['revision'] for record in records if record['id'] == payload['id'])
+            payload = dict(payload, revision=int(revision))
         data = json.dumps(payload).encode() if payload is not None else None
         request = urllib.request.Request(self.base + '/' + path, data=data,
                                         headers={'Content-Type': 'application/json', 'X-CSRF-Token': self.csrf})

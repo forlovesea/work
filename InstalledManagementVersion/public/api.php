@@ -52,7 +52,13 @@ function connectDatabase(): PDO
     $database = new PDO('sqlite:' . $dataDirectory . '/installed-management.sqlite');
     $database->setAttribute(PDO::ATTR_ERRMODE, PDO::ERRMODE_EXCEPTION);
     $database->setAttribute(PDO::ATTR_DEFAULT_FETCH_MODE, PDO::FETCH_ASSOC);
-    $database->exec('PRAGMA busy_timeout = 5000');
+    $database->exec('PRAGMA busy_timeout = 10000');
+    if (strtolower((string) $database->query('PRAGMA journal_mode')->fetchColumn()) !== 'wal') {
+        $database->exec('PRAGMA journal_mode = WAL');
+    }
+    // Schema/seed writes run only on migration, not on every read request.
+    if ((int) $database->query('PRAGMA user_version')->fetchColumn() >= 1) return $database;
+    $database->beginTransaction();
     $database->exec(
         'CREATE TABLE IF NOT EXISTS devices (
             name TEXT PRIMARY KEY,
@@ -71,9 +77,11 @@ function connectDatabase(): PDO
             created_at TEXT NOT NULL DEFAULT CURRENT_TIMESTAMP
         )'
     );
+    $database->exec('UPDATE devices SET name = name WHERE 0');
     $recordColumns = $database->query('PRAGMA table_info(records)')->fetchAll();
     $existingColumns = array_column($recordColumns, 'name');
     $additionalColumns = [
+        'revision' => 'INTEGER NOT NULL DEFAULT 1',
         'door_existing_version' => "TEXT NOT NULL DEFAULT ''",
         'door_upgrade_version' => "TEXT NOT NULL DEFAULT ''",
         'rack_names' => "TEXT NOT NULL DEFAULT '[]'",
@@ -113,6 +121,10 @@ function connectDatabase(): PDO
         $seedDevice->execute([$deviceName]);
     }
 
+    $database->exec('CREATE TRIGGER IF NOT EXISTS records_revision AFTER UPDATE ON records WHEN NEW.revision = OLD.revision
+        BEGIN UPDATE records SET revision = OLD.revision + 1 WHERE id = NEW.id; END');
+    $database->exec('PRAGMA user_version = 1');
+    $database->commit();
     return $database;
 }
 
@@ -181,6 +193,7 @@ function activityRecordData(array $record): array
 
 function recordActivity(PDO $database, string $action, int $recordId, array $record, array $details = []): void
 {
+    $database->exec("DELETE FROM activity_log WHERE occurred_at < datetime('now', '-1 year')");
     $recordData = activityRecordData($record);
     $summary = sprintf(
         '%s · %s · %s → %s',
@@ -205,7 +218,7 @@ function loadData(PDO $database, array $filters): array
 {
     [$conditions, $parameters] = filterConditions($filters);
 
-    $sql = 'SELECT id, visit_date, device_name, existing_version, upgrade_version, door_existing_version, door_upgrade_version,
+    $sql = 'SELECT id, revision, visit_date, device_name, existing_version, upgrade_version, door_existing_version, door_upgrade_version,
                    rack_count, module_counts, rack_names, category, region, site_name, address, contacts_json, notes,
                    work_status, work_status_other, visit_schedule, stored_module_count, created_at
             FROM records';
@@ -253,7 +266,7 @@ function loadData(PDO $database, array $filters): array
     }
     unset($mapRecord);
     $inputHistory = $database->query(
-        'SELECT id, visit_date, device_name, existing_version, upgrade_version, door_existing_version, door_upgrade_version,
+        'SELECT id, revision, visit_date, device_name, existing_version, upgrade_version, door_existing_version, door_upgrade_version,
                 rack_count, module_counts, rack_names, category, region, site_name, address, contacts_json, notes,
                 work_status, work_status_other, visit_schedule, stored_module_count
          FROM records
@@ -552,12 +565,14 @@ function validateBulkRecord($input, bool $basic = false): array
 
 try {
     startAppSession();
+    if (connectionBlocked()) respond(403, ['error' => '관리자가 접속을 금지한 IP입니다.', 'access_blocked' => true]);
     $requestAction = $_GET['action'] ?? '';
     if ($_SERVER['REQUEST_METHOD'] === 'GET' && $requestAction === 'session') {
         ensurePasswordHash();
         respond(200, [
             'authenticated' => isAppAuthenticated(),
             'session_remaining' => appSessionRemaining(),
+            'can_manage_connections' => canDeleteActivity(),
             'can_delete_activity' => canDeleteActivity(),
             'can_delete_records' => canDeleteRecords(),
             'contacts_restricted' => contactsRestricted(),
@@ -576,25 +591,39 @@ try {
                 (!password_verify($password, $passwordHash) && !password_verify($password, $secondaryHash))) {
                 respond(401, ['error' => '암호가 올바르지 않습니다.']);
             }
+            $admin = password_verify($password, $passwordHash) && hash_equals(DEFAULT_APP_PASSWORD, $password);
+            $registration = registerConnection($admin);
+            if (isset($registration['error'])) respond($registration['status'], ['error' => $registration['error']]);
             session_regenerate_id(true);
+            $_SESSION['connection_id'] = $registration['id'];
             $_SESSION['app_authenticated'] = true;
             extendAppSession();
             $_SESSION['account_role'] = password_verify($password, $secondaryHash) ? 'secondary' : 'primary';
             unset($_SESSION['contact_approval_owner']);
             $_SESSION['can_delete_activity'] = password_verify($password, $passwordHash) && hash_equals(DEFAULT_APP_PASSWORD, $password);
             unset($_SESSION['app_csrf_token']);
-            respond(200, ['csrf_token' => csrfToken(), 'can_delete_activity' => canDeleteActivity(), 'can_delete_records' => canDeleteRecords(), 'contacts_restricted' => contactsRestricted(), 'session_remaining' => appSessionRemaining()]);
+            respond(200, ['can_manage_connections' => canDeleteActivity(), 'csrf_token' => csrfToken(), 'can_delete_activity' => canDeleteActivity(), 'can_delete_records' => canDeleteRecords(), 'contacts_restricted' => contactsRestricted(), 'session_remaining' => appSessionRemaining()]);
         }
 
         if (!isAppAuthenticated()) {
             respond(401, ['error' => '로그인이 필요합니다.']);
         }
         verifyCsrfToken();
+        if (in_array($requestAction, ['disconnect_session', 'block_ip'], true)) {
+            if (!canDeleteActivity()) respond(403, ['error' => '접속 관리 권한이 없습니다.']);
+            try { manageConnection($requestInput); }
+            catch (InvalidArgumentException $error) { respond(422, ['error' => $error->getMessage()]); }
+            respond(200, ['ok' => true]);
+        }
+        if ($requestAction !== 'logout' && !activateConnection()) {
+            respond(429, ['error' => '최근 5분 활동 세션이 20개입니다. 입력 내용은 유지됩니다. 잠시 후 다시 시도해 주세요.']);
+        }
         if ($requestAction === 'extend_session') {
             extendAppSession();
             respond(200, ['session_remaining' => appSessionRemaining()]);
         }
         if ($requestAction === 'logout') {
+            removeConnection();
             $_SESSION = [];
             session_regenerate_id(true);
             respond(200, ['logged_out' => true]);
@@ -603,6 +632,13 @@ try {
         respond(401, ['error' => '로그인이 필요합니다.']);
     }
 
+    if ($_SERVER['REQUEST_METHOD'] === 'GET' && $requestAction === 'connections') {
+        if (!canDeleteActivity()) respond(403, ['error' => '접속 관리 권한이 없습니다.']);
+        respond(200, connectionOverview());
+    }
+    if ($_SERVER['REQUEST_METHOD'] === 'GET' && !activateConnection()) {
+        respond(429, ['error' => '최근 5분 활동 세션이 20개입니다. 잠시 후 다시 시도해 주세요.']);
+    }
     $database = connectDatabase();
 
     if ($_SERVER['REQUEST_METHOD'] === 'GET') {
@@ -681,8 +717,9 @@ try {
             respond(422, ['error' => '수정할 기록을 확인해 주세요.']);
         }
         $database->beginTransaction();
+        $database->exec('UPDATE devices SET name = name WHERE 0');
         $exists = $database->prepare(
-            'SELECT visit_date, device_name, existing_version, upgrade_version, door_existing_version, door_upgrade_version, rack_count, module_counts, rack_names,
+            'SELECT revision, visit_date, device_name, existing_version, upgrade_version, door_existing_version, door_upgrade_version, rack_count, module_counts, rack_names,
                     category, region, site_name, address, contacts_json, notes, work_status, work_status_other, visit_schedule, stored_module_count
              FROM records WHERE id = ?'
         );
@@ -691,6 +728,10 @@ try {
         if ($oldRecord === false) {
             $database->rollBack();
             respond(404, ['error' => '수정할 설치 기록을 찾을 수 없습니다. 새로고침 후 다시 시도해 주세요.']);
+        }
+        if (!is_int($input['revision'] ?? null) || $input['revision'] !== (int) $oldRecord['revision']) {
+            $database->rollBack();
+            respond(409, ['error' => '다른 사용자가 이 기록을 수정했습니다. 입력 내용은 유지됩니다. 최신 기록을 다시 열어 변경 내용을 확인한 뒤 저장해 주세요.']);
         }
         $oldRecord = activityRecordData($oldRecord);
         if (contactsRestricted()) {
@@ -800,11 +841,12 @@ try {
         }
         $recordIds = array_values(array_unique($recordIds));
         $database->beginTransaction();
+        $database->exec('UPDATE devices SET name = name WHERE 0');
         $deletedCount = 0;
         foreach (array_chunk($recordIds, 500) as $idChunk) {
             $placeholders = implode(',', array_fill(0, count($idChunk), '?'));
             $recordsQuery = $database->prepare(
-                'SELECT id, visit_date, device_name, existing_version, upgrade_version, door_existing_version, door_upgrade_version,
+                'SELECT id, revision, visit_date, device_name, existing_version, upgrade_version, door_existing_version, door_upgrade_version,
                         rack_count, module_counts, rack_names, category, region, site_name, address, contacts_json, notes,
                         work_status, work_status_other, visit_schedule, stored_module_count
                  FROM records WHERE id IN (' . $placeholders . ')'
@@ -830,7 +872,7 @@ try {
         $filters = validatedFilters($input['filters']);
         [$conditions, $parameters] = filterConditions($filters);
         $sql = 'DELETE FROM records';
-        $selectSql = 'SELECT id, visit_date, device_name, existing_version, upgrade_version, door_existing_version, door_upgrade_version,
+        $selectSql = 'SELECT id, revision, visit_date, device_name, existing_version, upgrade_version, door_existing_version, door_upgrade_version,
                              rack_count, module_counts, rack_names, category, region, site_name, address, contacts_json, notes,
                              work_status, work_status_other, visit_schedule, stored_module_count FROM records';
         if ($conditions !== []) {
@@ -838,6 +880,7 @@ try {
             $selectSql .= ' WHERE ' . implode(' AND ', $conditions);
         }
         $database->beginTransaction();
+        $database->exec('UPDATE devices SET name = name WHERE 0');
         $recordsQuery = $database->prepare($selectSql);
         $recordsQuery->execute($parameters);
         foreach ($recordsQuery->fetchAll() as $record) {
@@ -916,6 +959,7 @@ try {
         }
 
         $database->beginTransaction();
+        $database->exec('UPDATE devices SET name = name WHERE 0');
         $deviceInsert = $database->prepare('INSERT OR IGNORE INTO devices (name) VALUES (?)');
         $recordInsert = $database->prepare(
             'INSERT INTO records (
@@ -1053,6 +1097,9 @@ try {
 } catch (PDOException $exception) {
     if (isset($database) && $database->inTransaction()) {
         $database->rollBack();
+    }
+    if (in_array((int) ($exception->errorInfo[1] ?? 0), [5, 6], true)) {
+        respond(503, ['error' => '다른 저장 작업을 처리 중입니다. 입력 내용은 유지됩니다. 잠시 후 다시 시도해 주세요.']);
     }
     error_log('Installed Management Version database error: ' . $exception->getMessage());
     respond(500, ['error' => '기록을 저장하거나 불러오지 못했습니다. 서버 관리자에게 문의해 주세요.']);

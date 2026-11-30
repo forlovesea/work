@@ -4,9 +4,14 @@ startAppSession();
 header('Cache-Control: no-store, private');
 header('Pragma: no-cache');
 
-$isAuthenticated = isAppAuthenticated();
+$isAuthenticated = false;
 $authSetupError = '';
 try {
+    if (connectionBlocked()) {
+        http_response_code(403);
+        exit('관리자가 접속을 금지한 IP입니다.');
+    }
+    $isAuthenticated = isAppAuthenticated();
     ensurePasswordHash();
 } catch (Throwable $exception) {
     error_log('Installed Management Version authentication setup error: ' . $exception->getMessage());
@@ -25,6 +30,7 @@ try {
     <script src="assets/dashboard.js?v=<?php echo filemtime(__DIR__ . '/assets/dashboard.js'); ?>" defer></script>
     <script src="assets/module-map.js?v=<?php echo filemtime(__DIR__ . '/assets/module-map.js'); ?>" defer></script>
     <script src="assets/contact-privacy.js?v=<?php echo filemtime(__DIR__ . '/assets/contact-privacy.js'); ?>" defer></script>
+    <script src="assets/connections.js?v=<?php echo filemtime(__DIR__ . '/assets/connections.js'); ?>" defer></script>
     <script src="assets/app.js?v=<?php echo filemtime(__DIR__ . '/assets/app.js'); ?>" defer></script>
 </head>
 <body>
@@ -79,6 +85,15 @@ try {
                 <details id="moduleMapDetails" class="module-map-details" hidden><summary id="moduleMapSelection">지역별 상세</summary><div id="moduleMapAddresses"></div></details>
             </section>
         </header>
+
+        <section id="connectionAdmin" class="panel connection-admin" hidden aria-labelledby="connectionTitle">
+            <h2 id="connectionTitle">접속 관리</h2>
+            <p id="connectionCounts" role="status"></p>
+            <p>최근 5분 활동 기준 · 같은 IP라도 브라우저 세션별로 집계합니다. 접속 금지는 해당 IP의 모든 세션에 적용됩니다.</p>
+            <button id="refreshConnections" class="secondary-button" type="button">새로고침</button>
+            <p id="connectionMessage" role="status"></p>
+            <div class="connection-table-scroll"><table><thead><tr><th>IP</th><th>상태</th><th>최근 활동</th><th>강제 해제</th><th>접속 금지</th></tr></thead><tbody id="connectionRows"></tbody></table></div>
+        </section>
 
         <section class="panel status-dashboard" aria-labelledby="statusDashboardTitle">
             <div class="status-dashboard-heading">

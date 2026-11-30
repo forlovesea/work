@@ -24,3 +24,12 @@ RMS_Server/TBC1000B.WinForms/Final/*.exe
 /Modbus/rectifier_battery_system/.bw_publish/
 /KoreanStockBot/.rms-event-stage/
 /RMS_Server/TBC1000B.WinForms/.event-port/
+
+# Local document rendering tools and temporary release staging
+/InstalledManagementVersion/tmp/
+**/.normal-mode-stage/
+
+# Generated distributables stay local; publish binaries through GitHub Releases
+/AI_Blog_Auto_System_Phase1/ai-blog-auto-system/release/
+/Agilent34401A_RS232_Emulator/Release/*.exe
+/RMS_Server/Release/*.exe

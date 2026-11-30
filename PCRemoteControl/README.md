@@ -1,5 +1,9 @@
 # PCRemoteControl v0.3.0
 
+## TARGET 서비스 관리 EXE v0.3.1
+
+사내 PC에서는 `release/v0.3.1/PCRemoteControl.Target-v0.3.1.exe` 하나를 더블클릭하면 설치·시작·중지·제거 관리 화면이 열립니다. 최초 설치 후 부팅 시 자동 실행하므로 매번 PowerShell을 실행할 필요가 없습니다. 관리자 권한 동의와 최초 Relay 기기 등록은 필요합니다. HOST는 기존 v0.3.0을 사용합니다. [설치 안내](Service/README.md). TARGET만 빌드하려면 `build-service.ps1`을 실행하세요.
+
 ## v0.3.0 로그인·잠금 화면용 설치형 TARGET 서비스 (2026-11-29)
 
 별도 LocalSystem 서비스, 활성 콘솔 세션의 화면/입력 작업 프로세스, HOST의 Ctrl+Alt+Del 버튼을 추가했습니다. 기존 일반 TARGET EXE는 잠금 화면 제어를 지원하지 않습니다. 새 기능은 **관리자 서비스 설치 + Relay 업데이트/기기 키 등록 + v0.3.0 HOST**가 모두 필요합니다. HOST의 비밀번호·이메일 인증은 유지하고, 서비스 TARGET만 사전 등록한 기기 키로 로그인 전 연결을 유지합니다.

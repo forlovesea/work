@@ -5,8 +5,37 @@ using PCRemoteControl;
 static class Program
 {
     public const string ServiceName = "PCRemoteControlTest";
-    static async Task Main()
+    public static string DataDirectory => Path.Combine(Path.GetTempPath(), "PCRemoteControlTests-unused");
+    [STAThread]
+    static void Main()
     {
+        try { Run().GetAwaiter().GetResult(); }
+        catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
+    }
+    static async Task Run()
+    {
+        using (var form = new ServiceManagerForm())
+        {
+            form.StartPosition = FormStartPosition.Manual;
+            form.Location = new Point(-30000, -30000);
+            form.ShowInTaskbar = false;
+            form.Show();
+            Application.DoEvents();
+            using var preview = new Bitmap(form.Width, form.Height);
+            form.DrawToBitmap(preview, new Rectangle(Point.Empty, form.Size));
+            Directory.CreateDirectory("ServiceTests/obj");
+            preview.Save("ServiceTests/obj/manager-preview.png");
+            Check(form.Text.Contains("0.3.1"), "single EXE manager form initializes");
+            form.Close();
+        }
+        string literalName = "Office 'quoted'; $(not-a-command)";
+        var command = ServiceManagement.Command(@"C:\Program Files\Setup\install-service.ps1", "Install", "relay.example.com", 61000, literalName);
+        Check(command.ArgumentList.Last() == literalName && command.ArgumentList.Contains("-File") && !command.ArgumentList.Contains("-Command"),
+            "installer passes user input as literal arguments, not script text");
+        Check(command.CreateNoWindow && !command.UseShellExecute, "installer runs without a PowerShell window");
+        bool badAction = false;
+        try { ServiceManagement.Command("file.ps1", "arbitrary", "server", 61000, "name"); } catch (ArgumentException) { badAction = true; }
+        Check(badAction, "unsupported installer action rejected");
         using var message = JsonDocument.Parse("""{"action":"mouse","monitor":"display2","desktop_epoch":"new"}""");
         Check(InputPolicy.Allows(message.RootElement, "display2", "new"), "current monitor and desktop accept input");
         Check(!InputPolicy.Allows(message.RootElement, "display1", "new"), "old monitor input rejected");

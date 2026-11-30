@@ -3,9 +3,11 @@ param(
     [string]$Server,
     [ValidateRange(1,65535)][int]$Port = 61000,
     [string]$Name = "$env:COMPUTERNAME (Service)",
-    [switch]$Uninstall
+    [switch]$Uninstall,
+    [ValidateSet('Install','Start','Stop','Remove')][string]$Action = 'Install'
 )
 $ErrorActionPreference = 'Stop'
+$OutputEncoding = [Console]::OutputEncoding = New-Object Text.UTF8Encoding($false)
 $serviceName = 'PCRemoteControlTarget'
 $principal = New-Object Security.Principal.WindowsPrincipal([Security.Principal.WindowsIdentity]::GetCurrent())
 if (-not $principal.IsInRole([Security.Principal.WindowsBuiltInRole]::Administrator)) { throw 'Run from an elevated PowerShell.' }
@@ -17,18 +19,27 @@ function Invoke-ServiceCommand([string[]]$Arguments) {
     if ($LASTEXITCODE -ne 0) { throw "Service command failed ($LASTEXITCODE)." }
 }
 $existing = Get-Service -Name $serviceName -ErrorAction SilentlyContinue
+if ($Uninstall) { $Action = 'Remove' }
 if ($existing) {
     $imagePath = (Get-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$serviceName").ImagePath
     if ($imagePath -ne ('"{0}" --service' -f $exe)) { throw 'An unexpected service uses this name; no changes made.' }
-    Stop-Service -Name $serviceName
-    $existing.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20))
 }
-if ($Uninstall) {
+if ($Action -eq 'Start') {
+    if (-not $existing) { throw 'Install the TARGET service first.' }
+    Start-Service -Name $serviceName
+    $existing.WaitForStatus('Running', [TimeSpan]::FromSeconds(20))
+    return
+}
+if ($Action -eq 'Stop' -or $Action -eq 'Remove') {
+    if ($existing) { Stop-Service -Name $serviceName; $existing.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20)) }
+    if ($Action -eq 'Stop') { return }
     if ($existing) { Invoke-ServiceCommand -Arguments @('delete', $serviceName) }
     Write-Host 'Service removed. Protected config and binaries retained. Remove the device hash from Relay and restart Relay to revoke access.'
     return
 }
 if ([string]::IsNullOrWhiteSpace($Server) -or $Server.Length -gt 255 -or [string]::IsNullOrWhiteSpace($Name) -or $Name.Length -gt 80) { throw 'Invalid server/name.' }
+$source = Join-Path $PSScriptRoot 'PCRemoteControl.Service.exe'
+if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw 'Service executable missing.' }
 function Protect-Directory([string]$Path) {
     if (Test-Path -LiteralPath $Path) {
         $item = Get-Item -LiteralPath $Path -Force
@@ -52,9 +63,14 @@ function Protect-Directory([string]$Path) {
 }
 Protect-Directory $installDir
 Protect-Directory $dataDir
-$source = Join-Path $PSScriptRoot 'PCRemoteControl.Service.exe'
-if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw 'Place this installer next to the published service EXE.' }
-Copy-Item -LiteralPath $source -Destination $exe -Force
+$sameBinary = (Test-Path -LiteralPath $exe) -and ((Get-FileHash -LiteralPath $source).Hash -eq (Get-FileHash -LiteralPath $exe).Hash)
+if ($existing) { Stop-Service -Name $serviceName; $existing.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20)) }
+if (-not $sameBinary) {
+    for ($attempt = 0; $attempt -lt 20; $attempt++) {
+        try { Copy-Item -LiteralPath $source -Destination $exe -Force; break }
+        catch { if ($attempt -eq 19) { throw }; Start-Sleep -Milliseconds 250 }
+    }
+}
 $configPath = Join-Path $dataDir 'config.json'
 Add-Type -AssemblyName System.Security
 if (Test-Path -LiteralPath $configPath) {

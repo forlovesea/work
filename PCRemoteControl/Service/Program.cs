@@ -9,6 +9,7 @@ static class Program
     static bool probe;
     public static string DataDirectory => probe ? Path.Combine(AppContext.BaseDirectory, "probe-data") :
         Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "PCRemoteControlService");
+    [STAThread]
     static int Main(string[] args)
     {
         try
@@ -16,7 +17,18 @@ static class Program
             if (args.Length == 3 && args[0] == "--worker")
             {
                 if (!WindowsIdentity.GetCurrent().IsSystem) throw new UnauthorizedAccessException("Worker requires LocalSystem.");
-                DesktopWorker.Run(args[1], uint.Parse(args[2]));
+                // The manager entry point is STA. COM may create hidden STA windows,
+                // which prevent SetThreadDesktop. Capture must use a fresh MTA thread.
+                Exception? workerError = null;
+                uint serverPid = uint.Parse(args[2]);
+                var worker = new Thread(() =>
+                {
+                    try { DesktopWorker.Run(args[1], serverPid); }
+                    catch (Exception ex) { workerError = ex; }
+                });
+                worker.SetApartmentState(ApartmentState.MTA);
+                worker.Start(); worker.Join();
+                if (workerError != null) throw workerError;
                 return 0;
             }
             if (args.SequenceEqual(new[] { "--service" }))
@@ -51,12 +63,26 @@ static class Program
                 });
                 return 0;
             }
-            Console.WriteLine("Use install-service.ps1 from an elevated PowerShell to configure the TARGET service.");
-            return 2;
+            if (args.Length != 0) throw new ArgumentException("지원하지 않는 실행 옵션입니다.");
+            if (!new WindowsPrincipal(WindowsIdentity.GetCurrent()).IsInRole(WindowsBuiltInRole.Administrator))
+            {
+                try
+                {
+                    System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo(Environment.ProcessPath!)
+                    { UseShellExecute = true, Verb = "runas", WorkingDirectory = AppContext.BaseDirectory });
+                }
+                catch (System.ComponentModel.Win32Exception ex) when (ex.NativeErrorCode == 1223)
+                { MessageBox.Show("TARGET 서비스 관리에는 관리자 권한이 필요합니다. 실행 파일을 다시 열어 권한 요청을 허용하세요.", "권한 요청 취소"); }
+                return 0;
+            }
+            ApplicationConfiguration.Initialize();
+            Application.Run(new ServiceManagerForm());
+            return 0;
         }
         catch (Exception ex)
         {
             DiagnosticLog.Write("fatal", ex.GetType().Name + ": " + ex.Message);
+            if (args.Length == 0) MessageBox.Show(ex.Message, "TARGET 서비스 오류", MessageBoxButtons.OK, MessageBoxIcon.Error);
             return 1;
         }
     }

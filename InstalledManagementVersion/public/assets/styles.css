@@ -1951,9 +1951,40 @@ h2 {
     .popup-status { font-size: 12px; }
     .popup-heading { position: sticky; top: 0; z-index: 1; background: #fff; }
 }
-.connection-admin { margin-bottom: 20px; }
-.connection-admin > p { color: #526278; }
-.connection-table-scroll { overflow-x: auto; margin-top: 12px; }
+.connection-admin {
+    margin-bottom: 20px;
+    padding: 24px;
+    background: #eef8f1;
+    border: 1px solid #d3e8da;
+    border-radius: 20px;
+    color: #385b48;
+    font-family: "Noto Sans KR", "Malgun Gothic", -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
+    font-size: 13px;
+    font-weight: 400;
+    line-height: 1.75;
+    letter-spacing: -.2px;
+    box-shadow: 0 5px 18px rgba(65, 108, 80, .04);
+}
+.connection-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.connection-heading .eyebrow { margin: 0 0 4px; color: #648773; font-size: 10px; font-weight: 500; letter-spacing: .1em; }
+.connection-heading h2 { margin: 0; color: #345640; font-size: 19px; font-weight: 600; letter-spacing: -.5px; }
+.connection-counts { margin: 16px 0 8px; color: #3f6951; font-size: 14px; font-weight: 500; }
+.connection-description { margin: 0; color: #5c7967; font-size: 12px; }
+#connectionMessage { margin: 10px 0; color: #8b4044; }
+#connectionMessage:empty { display: none; }
+.connection-admin .secondary-button { border: 1px solid #c5ddcd; border-radius: 12px; background: #f9fdfa; color: #436b53; font-size: 12px; font-weight: 500; }
+.connection-admin .secondary-button:hover:not(:disabled) { background: #dcefe2; border-color: #9fc7ad; }
+.connection-admin :focus-visible { outline: 2px solid #44785a; outline-offset: 3px; }
+.connection-table-scroll { overflow-x: auto; margin-top: 18px; border: 1px solid #d3e8da; border-radius: 14px; background: #f8fcf9; }
 .connection-table-scroll table { width: 100%; border-collapse: collapse; }
-.connection-table-scroll th, .connection-table-scroll td { padding: 10px; text-align: left; border-bottom: 1px solid #dce3ee; white-space: nowrap; }
-.connection-table-scroll input[type="checkbox"] { width: 22px; height: 22px; }
+.connection-table-scroll th, .connection-table-scroll td { padding: 12px 14px; text-align: left; border-bottom: 1px solid #dcece1; white-space: nowrap; font-size: 12px; }
+.connection-table-scroll th { background: #e2f1e7; color: #4c7059; font-weight: 500; }
+.connection-table-scroll tbody tr:last-child td { border-bottom: 0; }
+.connection-table-scroll input[type="checkbox"] { width: 22px; height: 22px; accent-color: #648f73; vertical-align: middle; }
+@media (max-width: 767px) {
+    .connection-admin { padding: 18px; border-radius: 16px; }
+    .connection-heading { gap: 10px; }
+    .connection-heading h2 { font-size: 17px; }
+    .connection-counts { font-size: 13px; }
+    .connection-table-scroll th, .connection-table-scroll td { padding: 10px 12px; }
+}

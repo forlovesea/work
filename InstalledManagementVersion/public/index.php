@@ -87,10 +87,12 @@ try {
         </header>
 
         <section id="connectionAdmin" class="panel connection-admin" hidden aria-labelledby="connectionTitle">
-            <h2 id="connectionTitle">접속 관리</h2>
-            <p id="connectionCounts" role="status"></p>
-            <p>최근 5분 활동 기준 · 같은 IP라도 브라우저 세션별로 집계합니다. 접속 금지는 해당 IP의 모든 세션에 적용됩니다.</p>
-            <button id="refreshConnections" class="secondary-button" type="button">새로고침</button>
+            <div class="connection-heading">
+                <div><p class="eyebrow">LOGIN MANAGEMENT</p><h2 id="connectionTitle">로그인 관리</h2></div>
+                <button id="refreshConnections" class="secondary-button" type="button">새로고침</button>
+            </div>
+            <p id="connectionCounts" class="connection-counts" role="status"></p>
+            <p class="connection-description">최근 5분 활동 기준 · 같은 IP라도 브라우저 세션별로 집계합니다.<br>접속 금지는 해당 IP의 모든 세션에 적용됩니다.</p>
             <p id="connectionMessage" role="status"></p>
             <div class="connection-table-scroll"><table><thead><tr><th>IP</th><th>상태</th><th>최근 활동</th><th>강제 해제</th><th>접속 금지</th></tr></thead><tbody id="connectionRows"></tbody></table></div>
         </section>

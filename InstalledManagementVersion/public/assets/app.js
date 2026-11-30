@@ -154,9 +154,14 @@ function updateSessionTimer(seconds) {
     render();
 }
 
-extendSessionButton.addEventListener('click', async () => {
+let sessionExtensionPending = false;
+let lastSessionActivityRequest = 0;
+
+async function extendSession(automatic = false) {
+    if (sessionExtensionPending || !loginPanel.hidden) return;
+    sessionExtensionPending = true;
     extendSessionButton.disabled = true;
-    sessionMessage.textContent = '';
+    if (!automatic) sessionMessage.textContent = '';
     try {
         const response = await authenticatedFetch('api.php', {
             method: 'POST',
@@ -167,13 +172,31 @@ extendSessionButton.addEventListener('click', async () => {
         if (!response.ok) throw new Error(result.error || '세션을 연장하지 못했습니다.');
         if (!loginPanel.hidden) return;
         updateSessionTimer(result.session_remaining);
-        sessionMessage.textContent = '세션이 연장되었습니다.';
+        if (!automatic) sessionMessage.textContent = '세션이 연장되었습니다.';
     } catch (error) {
-        sessionMessage.textContent = error.message;
+        if (!automatic) sessionMessage.textContent = error.message;
     } finally {
+        sessionExtensionPending = false;
         extendSessionButton.disabled = false;
     }
-});
+}
+
+extendSessionButton.addEventListener('click', () => extendSession());
+
+function handleSessionActivity(event) {
+    if (!event.isTrusted || document.hidden || !loginPanel.hidden || sessionExtensionPending) return;
+    if (event.target instanceof Element && event.target.closest('#logoutButton, #extendSessionButton')) return;
+    const now = Date.now();
+    if (now - lastSessionActivityRequest < 30000) return;
+    lastSessionActivityRequest = now;
+    void extendSession(true);
+}
+
+for (const eventName of ['pointerdown', 'pointermove', 'keydown', 'wheel', 'touchstart', 'scroll']) {
+    document.addEventListener(eventName, handleSessionActivity, { passive: true, capture: true });
+}
+window.addEventListener('focus', handleSessionActivity);
+document.addEventListener('visibilitychange', handleSessionActivity);
 const visitDateInput = document.querySelector('#visitDate');
 const deviceSelect = document.querySelector('#deviceSelect');
 const customDeviceField = document.querySelector('#customDeviceField');
@@ -291,6 +314,7 @@ async function deleteActivityLog(all = false) {
 }
 
 function showLogin(message = '', isError = false) {
+    lastSessionActivityRequest = 0;
     setRecordDeletePermission(false);
     clearInterval(sessionTimer);
     sessionRemaining.textContent = '--:--';
@@ -2388,13 +2412,40 @@ function findLocationMatches(records, payload) {
             - Number(a.siteMatch === '중복') - Number(a.addressMatch === '중복'));
 }
 
-function chooseLocationMatch(matches) {
+async function editModuleMapSite(item, button) {
+    button.disabled = true;
+    try {
+        const response = await authenticatedFetch('api.php?date_mode=all', {
+            headers: { Accept: 'application/json' }, cache: 'no-store',
+        });
+        const result = await response.json();
+        if (!response.ok) throw new Error(result.error || '설치 기록을 불러오지 못했습니다.');
+        const records = result.records.filter(record => item.recordIds.includes(Number(record.id)));
+        if (!records.length) throw new Error('해당 기록이 삭제되었거나 변경되었습니다. 새로고침해 주세요.');
+        if (records.length === 1) {
+            startEditingRecord(records[0]);
+        } else {
+            const choice = await chooseLocationMatch(records.map(record => ({ record })), true);
+            if (choice.action === 'edit') startEditingRecord(choice.record);
+        }
+    } catch (error) {
+        window.alert(error.message);
+    } finally {
+        button.disabled = false;
+    }
+}
+
+function chooseLocationMatch(matches, editOnly = false) {
     const dialog = document.querySelector('#locationMatchDialog');
     const list = document.querySelector('#locationMatchList');
     const ignoreButton = document.querySelector('#ignoreLocationMatches');
     const closeButton = document.querySelector('#closeLocationMatches');
     list.replaceChildren();
-    document.querySelector('#locationMatchCount').textContent = `${matches.length}개의 중복·유사 기록이 있습니다. 기존 기록을 수정하거나 신규 저장을 선택하세요.`;
+    document.querySelector('#locationMatchTitle').textContent = editOnly ? '설치장소 기록 수정' : '중복·유사 설치장소 확인';
+    ignoreButton.hidden = editOnly;
+    document.querySelector('#locationMatchCount').textContent = editOnly
+        ? `이 설치장소에 ${matches.length}개의 기록이 있습니다. 수정할 기록을 선택하세요.`
+        : `${matches.length}개의 중복·유사 기록이 있습니다. 기존 기록을 수정하거나 신규 저장을 선택하세요.`;
     return new Promise((resolve) => {
         let selection = { action: 'cancel' };
         const finish = (choice) => { selection = choice; dialog.close(); };

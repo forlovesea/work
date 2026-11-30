@@ -48,6 +48,8 @@ function moduleMapData(records) {
         const key = JSON.stringify([address, siteName]);
         const item = group.addresses.get(key) || { address, siteName, racks: new Map(), statuses: new Map(), installed: 0, stored: 0, total: 0, records: 0 };
         item.statuses.set(status, (item.statuses.get(status) || 0) + 1);
+        item.recordIds ??= [];
+        item.recordIds.push(Number(record.id));
         (record.module_counts || []).forEach((count, index) => {
             const rackName = record.rack_names?.[index] || `Rack ${String(index + 1).padStart(2, '0')}`;
             item.racks.set(rackName, (item.racks.get(rackName) || 0) + Math.max(0, Number(count) || 0));
@@ -114,6 +116,13 @@ function renderModuleMap(records) {
                 badge.title = `${status} ${statusCount}건`;
                 heading.append(badge);
             }
+            const edit = document.createElement('button');
+            edit.type = 'button';
+            edit.className = 'module-map-edit';
+            edit.textContent = '수정';
+            edit.setAttribute('aria-label', `${item.siteName} 설치 기록 수정`);
+            edit.addEventListener('click', () => editModuleMapSite(item, edit));
+            heading.append(edit);
             const address = document.createElement('span');
             address.textContent = item.address;
             const count = document.createElement('span');

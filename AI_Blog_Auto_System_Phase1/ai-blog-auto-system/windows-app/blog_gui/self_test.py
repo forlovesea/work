@@ -9,6 +9,7 @@ from .manual import ManualHandoff, AUTO_PUBLISH_ENABLED
 from .window import MainWindow
 from .workflow import VERSION, author_locally
 from .chatgpt import ChatGPT
+from .writing import WRITING_VERSION
 
 
 def run(directory):
@@ -48,12 +49,20 @@ def run(directory):
     app.processEvents()
     window.grab().save(str(directory / "settings.png"))
     window.display_article(article)
+    window.nav.setCurrentRow(5)
+    assert window.writing_profile.findData("travel") >= 0
+    assert window.writing_profile.findData("essay") >= 0
+    window.author_notes.setPlainText("직접 경험과 참고 자료 입력 시험")
+    assert window.author_notes.toPlainText() == "직접 경험과 참고 자료 입력 시험"
+    assert article["writing_version"] == WRITING_VERSION
+    app.processEvents()
+    window.grab().save(str(directory / "writer.png"))
     window.login_state.setCurrentText("만료")
     window.record_login()
     assert store.get("naver_status")["state"] == "만료"
     window.close()
     app.processEvents()
     assert not AUTO_PUBLISH_ENABLED
-    (directory / "result.json").write_text(json.dumps({"passed": True, "version": VERSION,
+    (directory / "result.json").write_text(json.dumps({"passed": True, "version": VERSION, "writing_version": WRITING_VERSION,
         "checks": ["encrypted ChatGPT credential roundtrip (test-only vault)", "local automatic authoring without server", "automatic image attachment and ZIP", "Qt GUI initialization", "Mock article/image", "DOCX/ZIP/manifest", "login recording", "auto publish disabled"]}, indent=2), encoding="utf-8")
     return 0

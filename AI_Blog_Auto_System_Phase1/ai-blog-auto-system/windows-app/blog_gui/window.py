@@ -22,6 +22,7 @@ from .clipboard import copy_publication
 from .preview import HtmlPreview
 from .workflow import VERSION, author_locally
 from .diagnostics import settings_report
+from .writing import WRITING_PROFILES, review_label
 
 
 def configure_font():
@@ -589,9 +590,20 @@ class MainWindow(QMainWindow):
         self.writer_status = QLabel()
         self.writer_status.setWordWrap(True)
         layout.addWidget(self.writer_status)
+        self.quality_status = QLabel("여행 글은 구체적인 선택 정보, 공감 글은 감정의 흐름과 짧은 문단을 중심으로 작성합니다.")
+        self.quality_status.setWordWrap(True)
+        layout.addWidget(self.quality_status)
         self.topic = QLineEdit(self.config.topic)
         self.topic.setPlaceholderText("글의 주제")
         layout.addWidget(self.topic)
+        self.writing_profile = QComboBox()
+        for key, label in WRITING_PROFILES.items():
+            self.writing_profile.addItem(label, key)
+        layout.addWidget(self.writing_profile)
+        self.author_notes = QPlainTextEdit()
+        self.author_notes.setPlaceholderText("경험·참고 자료 (선택, 최대 12,000자)\n직접 경험한 내용 / 참고 글 / 메뉴·가격과 기준 날짜 / 사진 설명을 구분해 적어주세요. 입력 내용은 글 생성 시 선택한 AI에 전달됩니다.")
+        self.author_notes.setMaximumHeight(100)
+        layout.addWidget(self.author_notes)
         self.source = None
         self.source_label = QLabel("출처 없음 · 일반 설명 초안")
         self.source_label.setWordWrap(True)
@@ -620,10 +632,13 @@ class MainWindow(QMainWindow):
             raise ValueError("선택한 출처를 검토한 후 확인란을 선택하세요.")
         config, key, topic = copy.deepcopy(self.config), self.vault.get("openai"), self.topic.text()
         sources = [copy.deepcopy(self.source)] if self.source else []
-        self.run_task("AI 글 생성", lambda: self.services.write_article(config, key, topic, sources), self.display_article)
+        profile, notes = self.writing_profile.currentData(), self.author_notes.toPlainText()
+        self.run_task("AI 글 생성", lambda: self.services.write_article(
+            config, key, topic, sources, writing_profile=profile, author_notes=notes), self.display_article)
 
     def display_article(self, article):
         self.article = article
+        self.quality_status.setText(review_label(article))
         self.article_view.setPlainText(article_text(article))
         self.refresh_history(article["id"])
         self.refresh_output()
@@ -640,6 +655,7 @@ class MainWindow(QMainWindow):
     def load_article(self):
         article = self.history.currentData()
         if article:
+            self.quality_status.setText(review_label(article))
             self.article = article
             self.article_view.setPlainText(article_text(article))
             self.refresh_output()

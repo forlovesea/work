@@ -224,8 +224,12 @@ def test_gui_news_writer_image_exports_and_logs(qtbot, window, tmp_path, monkeyp
     click(qtbot, window, "use_news")
     click(qtbot, window, "write_article")
     assert window.article is None  # review gate
+    window.writing_profile.setCurrentIndex(window.writing_profile.findData("travel"))
+    window.author_notes.setPlainText("직접 경험: 산책하며 가게를 구경했습니다.")
     window.review_source.setChecked(True)
     click(qtbot, window, "write_article")
+    assert window.article["writing_profile"] == "travel"
+    assert window.article["author_notes"] == "직접 경험: 산책하며 가게를 구경했습니다."
     assert "MOCK" in window.article_view.toPlainText()
     click(qtbot, window, "copy_article")
     assert QApplication.clipboard().text() == window.article_view.toPlainText()

@@ -33,6 +33,8 @@ def self_test(report):
         with tempfile.TemporaryDirectory() as folder:
             dialog = monitor.ProfileDialog(str(Path(folder) / 'profiles'))
             assert dialog.windowTitle() == window_title('프로파일 선택')
+            assert [dialog.mode_combo.itemText(i) for i in range(dialog.mode_combo.count())] == ['일반모드', 'Master', 'Slave']
+            dialog.mode_combo.setCurrentText('일반모드')
             dialog.setAttribute(Qt.WA_DontShowOnScreen, True)
             dialog.show()
             app.processEvents()
@@ -47,7 +49,7 @@ def self_test(report):
         assert monitor.DEVICE_DEFAULTS == {}, 'Local site defaults must not be bundled'
         result = {'ok': True, 'frozen': bool(getattr(sys, 'frozen', False)),
                   'version': VERSION, 'build_date': BUILD_DATE,
-                  'checks': ['Qt profile dialog', 'icons and images', 'alarm audio resource',
+                  'checks': ['Qt profile dialog', 'normal mode selection', 'icons and images', 'alarm audio resource',
                              'SNMP engine and dynamic MIB', 'Excel read/write', 'SQLite queue', 'TLS context', 'clean defaults']}
     except Exception:
         result['error'] = traceback.format_exc()

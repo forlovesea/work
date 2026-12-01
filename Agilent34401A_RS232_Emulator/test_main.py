@@ -33,6 +33,22 @@ class MeasurementIntervalTests(unittest.TestCase):
                     main.measurement_interval_ms(*values)
 
 
+class MeasurementStartTimeTests(unittest.TestCase):
+    def test_start_time_uses_requested_display_format(self):
+        started_at = datetime(2026, 12, 1, 17, 7, 30)
+
+        self.assertEqual(
+            main.format_measurement_start_time(started_at),
+            "*측정 시작: 2026.12.01 17:07:30",
+        )
+
+    def test_missing_start_time_uses_placeholder(self):
+        self.assertEqual(
+            main.format_measurement_start_time(None),
+            "*측정 시작: --",
+        )
+
+
 class DiskRecordingManagementTests(unittest.TestCase):
     def make_app(self):
         app = main.AgilentLogger.__new__(main.AgilentLogger)
@@ -48,6 +64,7 @@ class DiskRecordingManagementTests(unittest.TestCase):
         app.reset_measurement_statistics = Mock()
         app.measurement_started_at = None
         app.measurement_stopped_at = None
+        app.measurement_start_time_var = Mock()
         app.update_elapsed_time = Mock()
         app.follow_live = True
         app.user_view_span = None

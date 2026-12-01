@@ -28,8 +28,8 @@ DISK_USAGE_REFRESH_MS = 30_000
 MAX_EVENTS_PER_TICK = 200
 MAX_RESPONSE_BYTES = 256
 LOGGER = logging.getLogger(__name__)
-APP_VERSION = "v1.0.3"
-RELEASE_DATE = "2026-11-30"
+APP_VERSION = "v1.0.4"
+RELEASE_DATE = "2026-12-01"
 
 
 def get_recording_directory():
@@ -65,6 +65,12 @@ def format_data_size(size_bytes):
         size /= 1024
         if size < 1024 or unit == "TB":
             return f"{size:.1f} {unit}"
+
+
+def format_measurement_start_time(started_at):
+    if started_at is None:
+        return "*측정 시작: --"
+    return f"*측정 시작: {started_at:%Y.%m.%d %H:%M:%S}"
 
 
 def measurement_interval_ms(hours, minutes, milliseconds):
@@ -145,6 +151,9 @@ class AgilentLogger:
         self.average_voltage = None
         self.measurement_started_at = None
         self.measurement_stopped_at = None
+        self.measurement_start_time_var = tk.StringVar(
+            value=format_measurement_start_time(None)
+        )
         self.voltage_precision = 3
         self.follow_live = True
         self.user_view_span = None
@@ -191,6 +200,12 @@ class AgilentLogger:
             command=self.clear_disk_data,
         )
         self.disk_reset_button.pack(side=tk.RIGHT)
+        ttk.Label(
+            utility_bar,
+            textvariable=self.measurement_start_time_var,
+            foreground="#1b5e20",
+            font=("Segoe UI", 10, "bold"),
+        ).pack(side=tk.RIGHT, padx=(0, 12))
 
         settings = ttk.LabelFrame(self.root, text="계측기 연결 및 측정 설정", padding=10)
         settings.pack(fill=tk.X, padx=10, pady=(4, 5))
@@ -268,11 +283,33 @@ class AgilentLogger:
                 side=tk.LEFT, padx=(2, 8)
             )
 
-        self.start_button = ttk.Button(
-            settings, text="측정 시작", command=self.start, state=tk.DISABLED
+        self.start_button = tk.Button(
+            settings,
+            text="측정 시작",
+            command=self.start,
+            state=tk.DISABLED,
+            background="#d9ead3",
+            activebackground="#c6e0b4",
+            disabledbackground="#ededed",
+            disabledforeground="#808080",
+            font=("Segoe UI", 9, "bold"),
+            padx=8,
+            pady=2,
         )
         self.start_button.grid(row=1, column=4, sticky=tk.W, padx=4, pady=4)
-        self.stop_button = ttk.Button(settings, text="측정 중지", command=self.stop, state=tk.DISABLED)
+        self.stop_button = tk.Button(
+            settings,
+            text="측정 중지",
+            command=self.stop,
+            state=tk.DISABLED,
+            background="#f4cccc",
+            activebackground="#ea9999",
+            disabledbackground="#ededed",
+            disabledforeground="#808080",
+            font=("Segoe UI", 9, "bold"),
+            padx=8,
+            pady=2,
+        )
         self.stop_button.grid(row=1, column=5, sticky=tk.W, padx=4, pady=4)
         self.csv_button = ttk.Button(settings, text="CSV 저장", command=self.save_csv)
         self.csv_button.grid(
@@ -351,6 +388,7 @@ class AgilentLogger:
                 measurement_readouts,
                 textvariable=variable,
                 foreground=color,
+                font=("Segoe UI", 10, "bold"),
             ).pack(side=tk.LEFT)
         ttk.Label(
             measurement_readouts, text=")", foreground="#000000"
@@ -589,6 +627,9 @@ class AgilentLogger:
             self.reset_measurement_statistics()
             self.measurement_started_at = None
             self.measurement_stopped_at = None
+            self.measurement_start_time_var.set(
+                format_measurement_start_time(None)
+            )
             self.update_elapsed_time()
             self.follow_live = True
             self.user_view_span = None
@@ -811,6 +852,10 @@ class AgilentLogger:
         self.error_query_button.configure(state=tk.DISABLED)
         self.status_var.set(f"{port} 연결 및 측정 준비 중... | 기록 파일: {self.store.path}")
 
+        started_at = datetime.now()
+        self.measurement_start_time_var.set(
+            format_measurement_start_time(started_at)
+        )
         self.measurement_started_at = time.monotonic()
         self.measurement_stopped_at = None
         self.update_elapsed_time()

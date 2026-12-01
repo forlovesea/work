@@ -28,7 +28,12 @@ DISK_USAGE_REFRESH_MS = 30_000
 MAX_EVENTS_PER_TICK = 200
 MAX_RESPONSE_BYTES = 256
 LOGGER = logging.getLogger(__name__)
-APP_VERSION = "v1.0.5"
+START_BUTTON_BACKGROUND = "#d9ead3"
+START_BUTTON_ACTIVE_BACKGROUND = "#c6e0b4"
+STOP_BUTTON_BACKGROUND = "#f4cccc"
+STOP_BUTTON_ACTIVE_BACKGROUND = "#ea9999"
+DISABLED_BUTTON_BACKGROUND = "#ededed"
+APP_VERSION = "v1.0.6"
 RELEASE_DATE = "2026-12-01"
 
 
@@ -288,8 +293,8 @@ class AgilentLogger:
             text="측정 시작",
             command=self.start,
             state=tk.DISABLED,
-            background="#d9ead3",
-            activebackground="#c6e0b4",
+            background=DISABLED_BUTTON_BACKGROUND,
+            activebackground=DISABLED_BUTTON_BACKGROUND,
             disabledforeground="#808080",
             font=("Segoe UI", 9, "bold"),
             padx=8,
@@ -301,8 +306,8 @@ class AgilentLogger:
             text="측정 중지",
             command=self.stop,
             state=tk.DISABLED,
-            background="#f4cccc",
-            activebackground="#ea9999",
+            background=DISABLED_BUTTON_BACKGROUND,
+            activebackground=DISABLED_BUTTON_BACKGROUND,
             disabledforeground="#808080",
             font=("Segoe UI", 9, "bold"),
             padx=8,
@@ -372,6 +377,7 @@ class AgilentLogger:
             measurement_readouts,
             textvariable=self.current_voltage_var,
             foreground="#000000",
+            font=("Segoe UI", 10, "bold"),
         ).pack(side=tk.LEFT)
         ttk.Label(
             measurement_readouts, text=" (", foreground="#000000"
@@ -470,6 +476,34 @@ class AgilentLogger:
 
         ttk.Label(self.root, textvariable=self.status_var, anchor=tk.W, padding=(12, 4)).pack(
             fill=tk.X, side=tk.BOTTOM
+        )
+
+    def set_measurement_button_states(self, start_enabled, stop_enabled):
+        self.start_button.configure(
+            state=tk.NORMAL if start_enabled else tk.DISABLED,
+            background=(
+                START_BUTTON_BACKGROUND
+                if start_enabled
+                else DISABLED_BUTTON_BACKGROUND
+            ),
+            activebackground=(
+                START_BUTTON_ACTIVE_BACKGROUND
+                if start_enabled
+                else DISABLED_BUTTON_BACKGROUND
+            ),
+        )
+        self.stop_button.configure(
+            state=tk.NORMAL if stop_enabled else tk.DISABLED,
+            background=(
+                STOP_BUTTON_BACKGROUND
+                if stop_enabled
+                else DISABLED_BUTTON_BACKGROUND
+            ),
+            activebackground=(
+                STOP_BUTTON_ACTIVE_BACKGROUND
+                if stop_enabled
+                else DISABLED_BUTTON_BACKGROUND
+            ),
         )
 
     def refresh_recording_usage(self):
@@ -725,7 +759,7 @@ class AgilentLogger:
         self.disconnect_requested = False
         self.set_serial_settings_state(connected=True)
         self.connection_button.configure(text="COM 연결 해제", state=tk.NORMAL)
-        self.start_button.configure(state=tk.NORMAL)
+        self.set_measurement_button_states(start_enabled=True, stop_enabled=False)
         self.error_query_button.configure(state=tk.NORMAL)
         self.status_var.set(f"{port} COM 연결됨")
 
@@ -738,8 +772,9 @@ class AgilentLogger:
         ):
             self.freeze_elapsed_time()
             self.connection_button.configure(text="COM 해제 중...", state=tk.DISABLED)
-            self.start_button.configure(state=tk.DISABLED)
-            self.stop_button.configure(state=tk.DISABLED)
+            self.set_measurement_button_states(
+                start_enabled=False, stop_enabled=False
+            )
             self.error_query_button.configure(state=tk.DISABLED)
             self.stop_event.set()
             self.status_var.set("현재 작업을 중지하고 COM 포트를 해제 중...")
@@ -760,7 +795,9 @@ class AgilentLogger:
                 messagebox.showerror("COM 연결 해제 오류", f"포트를 해제하지 못했습니다.\n{error}")
                 self.disconnect_requested = False
                 self.connection_button.configure(text="COM 연결 해제", state=tk.NORMAL)
-                self.start_button.configure(state=tk.NORMAL)
+                self.set_measurement_button_states(
+                    start_enabled=True, stop_enabled=False
+                )
                 self.error_query_button.configure(state=tk.NORMAL)
                 return False
 
@@ -769,8 +806,9 @@ class AgilentLogger:
         self.disconnect_requested = False
         self.set_serial_settings_state(connected=False)
         self.connection_button.configure(text="COM 연결", state=tk.NORMAL)
-        self.start_button.configure(state=tk.DISABLED)
-        self.stop_button.configure(state=tk.DISABLED)
+        self.set_measurement_button_states(
+            start_enabled=False, stop_enabled=False
+        )
         self.error_query_button.configure(state=tk.DISABLED)
         self.status_var.set("COM 연결 해제됨")
         return True
@@ -845,8 +883,9 @@ class AgilentLogger:
         self.storage_error_message = None
         self.update_chart()
         self.stop_event.clear()
-        self.start_button.configure(state=tk.DISABLED)
-        self.stop_button.configure(state=tk.NORMAL)
+        self.set_measurement_button_states(
+            start_enabled=False, stop_enabled=True
+        )
         self.error_query_button.configure(state=tk.DISABLED)
         self.status_var.set(f"{port} 연결 및 측정 준비 중... | 기록 파일: {self.store.path}")
 
@@ -999,7 +1038,9 @@ class AgilentLogger:
             return
 
         parity = self.parity_var.get()
-        self.start_button.configure(state=tk.DISABLED)
+        self.set_measurement_button_states(
+            start_enabled=False, stop_enabled=False
+        )
         self.error_query_button.configure(state=tk.DISABLED)
         port = self.connected_port
         self.status_var.set(f"{port}에서 SYST:ERR? 응답 대기 중...")
@@ -1061,7 +1102,9 @@ class AgilentLogger:
     def stop(self):
         self.stop_event.set()
         self.freeze_elapsed_time()
-        self.stop_button.configure(state=tk.DISABLED)
+        self.set_measurement_button_states(
+            start_enabled=False, stop_enabled=False
+        )
         self.status_var.set("측정 중지 중...")
 
     def process_events(self):
@@ -1138,8 +1181,9 @@ class AgilentLogger:
                     if self.disconnect_requested:
                         self.release_serial_connection()
                     else:
-                        self.start_button.configure(state=tk.NORMAL)
-                        self.stop_button.configure(state=tk.DISABLED)
+                        self.set_measurement_button_states(
+                            start_enabled=True, stop_enabled=False
+                        )
                         self.error_query_button.configure(state=tk.NORMAL)
                     if self.stop_event.is_set() and self.instrument is not None:
                         if self.storage_error_message:
@@ -1156,7 +1200,9 @@ class AgilentLogger:
                     if self.disconnect_requested:
                         self.release_serial_connection()
                     else:
-                        self.start_button.configure(state=tk.NORMAL)
+                        self.set_measurement_button_states(
+                            start_enabled=True, stop_enabled=False
+                        )
                         self.error_query_button.configure(state=tk.NORMAL)
                 elif event == "export_done":
                     kind, path, error = payload

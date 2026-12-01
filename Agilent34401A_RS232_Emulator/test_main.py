@@ -356,6 +356,46 @@ class RawSerialDataTests(unittest.TestCase):
         self.assertEqual(serial_factory.call_args.kwargs["parity"], main.serial.PARITY_EVEN)
 
 
+class MeasurementButtonStateTests(unittest.TestCase):
+    def make_app(self):
+        app = main.AgilentLogger.__new__(main.AgilentLogger)
+        app.start_button = Mock()
+        app.stop_button = Mock()
+        return app
+
+    def test_idle_state_shows_green_start_and_gray_disabled_stop(self):
+        app = self.make_app()
+
+        app.set_measurement_button_states(start_enabled=True, stop_enabled=False)
+
+        app.start_button.configure.assert_called_once_with(
+            state=main.tk.NORMAL,
+            background=main.START_BUTTON_BACKGROUND,
+            activebackground=main.START_BUTTON_ACTIVE_BACKGROUND,
+        )
+        app.stop_button.configure.assert_called_once_with(
+            state=main.tk.DISABLED,
+            background=main.DISABLED_BUTTON_BACKGROUND,
+            activebackground=main.DISABLED_BUTTON_BACKGROUND,
+        )
+
+    def test_measuring_state_shows_gray_disabled_start_and_red_stop(self):
+        app = self.make_app()
+
+        app.set_measurement_button_states(start_enabled=False, stop_enabled=True)
+
+        app.start_button.configure.assert_called_once_with(
+            state=main.tk.DISABLED,
+            background=main.DISABLED_BUTTON_BACKGROUND,
+            activebackground=main.DISABLED_BUTTON_BACKGROUND,
+        )
+        app.stop_button.configure.assert_called_once_with(
+            state=main.tk.NORMAL,
+            background=main.STOP_BUTTON_BACKGROUND,
+            activebackground=main.STOP_BUTTON_ACTIVE_BACKGROUND,
+        )
+
+
 class ConnectionControlTests(unittest.TestCase):
     def make_app(self):
         app = main.AgilentLogger.__new__(main.AgilentLogger)

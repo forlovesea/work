@@ -28,7 +28,7 @@ DISK_USAGE_REFRESH_MS = 30_000
 MAX_EVENTS_PER_TICK = 200
 MAX_RESPONSE_BYTES = 256
 LOGGER = logging.getLogger(__name__)
-APP_VERSION = "v1.0.4"
+APP_VERSION = "v1.0.5"
 RELEASE_DATE = "2026-12-01"
 
 
@@ -290,7 +290,6 @@ class AgilentLogger:
             state=tk.DISABLED,
             background="#d9ead3",
             activebackground="#c6e0b4",
-            disabledbackground="#ededed",
             disabledforeground="#808080",
             font=("Segoe UI", 9, "bold"),
             padx=8,
@@ -304,7 +303,6 @@ class AgilentLogger:
             state=tk.DISABLED,
             background="#f4cccc",
             activebackground="#ea9999",
-            disabledbackground="#ededed",
             disabledforeground="#808080",
             font=("Segoe UI", 9, "bold"),
             padx=8,

@@ -15,11 +15,11 @@ VSVersionInfo(
         '040904B0',
         [
           StringStruct('FileDescription', 'Agilent 34401A Voltage Logger'),
-          StringStruct('FileVersion', '1.0.4'),
+          StringStruct('FileVersion', '1.0.5'),
           StringStruct('InternalName', 'Agilent34401A'),
-          StringStruct('OriginalFilename', 'Agilent34401A_v1.0.4.exe'),
+          StringStruct('OriginalFilename', 'Agilent34401A_v1.0.5.exe'),
           StringStruct('ProductName', 'Agilent 34401A Logger'),
-          StringStruct('ProductVersion', '1.0.4')
+          StringStruct('ProductVersion', '1.0.5')
         ]
       )
     ]),

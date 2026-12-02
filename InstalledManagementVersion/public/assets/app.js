@@ -2048,6 +2048,13 @@ function createActivityCard(activity) {
     time.dateTime = `${activity.occurred_at.replace(' ', 'T')}Z`;
     time.textContent = formatActivityTime(activity.occurred_at);
 
+    const metadata = document.createElement('div');
+    metadata.className = 'activity-metadata';
+    const ip = document.createElement('div');
+    ip.className = 'activity-ip';
+    ip.textContent = `IP: ${details.ip_address || '기록 없음'}`;
+    metadata.append(time, ip);
+
     const content = document.createElement('div');
     content.className = 'activity-content';
     const titleRow = document.createElement('div');
@@ -2093,7 +2100,7 @@ function createActivityCard(activity) {
         }
         content.append(detailList);
     }
-    article.append(time, content);
+    article.append(metadata, content);
     return article;
 }
 

@@ -202,7 +202,7 @@ function recordActivity(PDO $database, string $action, int $recordId, array $rec
         $recordData['existing_version'],
         $recordData['upgrade_version']
     );
-    $auditDetails = ['record' => $recordData] + $details;
+    $auditDetails = ['record' => $recordData, 'ip_address' => connectionIp()] + $details;
     $insert = $database->prepare(
         'INSERT INTO activity_log (record_id, action, summary, details) VALUES (?, ?, ?, ?)'
     );

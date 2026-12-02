@@ -705,6 +705,18 @@ h2 {
     border-bottom: 1px solid var(--line);
 }
 
+.activity-metadata {
+    min-width: 0;
+}
+
+.activity-ip {
+    margin-top: 4px;
+    color: #65728a;
+    font-size: 11px;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+}
+
 .activity-time {
     color: #65728a;
     font-size: 11px;

@@ -19,7 +19,11 @@ from matplotlib.dates import AutoDateLocator, ConciseDateFormatter, date2num, nu
 from matplotlib.figure import Figure
 from matplotlib.ticker import FormatStrFormatter, MaxNLocator, MultipleLocator
 
-from measurement_store import MeasurementStore, PLOT_MAX_POINTS
+from measurement_store import (
+    DEFAULT_TIMEOUT_REASON,
+    MeasurementStore,
+    PLOT_MAX_POINTS,
+)
 
 MAX_MEASUREMENT_RECOVERY_ATTEMPTS = 3
 MAX_ERROR_QUEUE_DRAIN = 32
@@ -28,8 +32,13 @@ DISK_USAGE_REFRESH_MS = 30_000
 MAX_EVENTS_PER_TICK = 200
 MAX_RESPONSE_BYTES = 256
 LOGGER = logging.getLogger(__name__)
-APP_VERSION = "v1.0.3"
-RELEASE_DATE = "2026-11-30"
+START_BUTTON_BACKGROUND = "#d9ead3"
+START_BUTTON_ACTIVE_BACKGROUND = "#c6e0b4"
+STOP_BUTTON_BACKGROUND = "#f4cccc"
+STOP_BUTTON_ACTIVE_BACKGROUND = "#ea9999"
+DISABLED_BUTTON_BACKGROUND = "#ededed"
+APP_VERSION = "v1.0.9"
+RELEASE_DATE = "2026-12-02"
 
 
 def get_recording_directory():
@@ -65,6 +74,12 @@ def format_data_size(size_bytes):
         size /= 1024
         if size < 1024 or unit == "TB":
             return f"{size:.1f} {unit}"
+
+
+def format_measurement_start_time(started_at):
+    if started_at is None:
+        return "*측정 시작: --"
+    return f"*측정 시작: {started_at:%Y.%m.%d %H:%M:%S}"
 
 
 def measurement_interval_ms(hours, minutes, milliseconds):
@@ -145,6 +160,14 @@ class AgilentLogger:
         self.average_voltage = None
         self.measurement_started_at = None
         self.measurement_stopped_at = None
+        self.active_timeout_id = None
+        self.timeout_ranges = []
+        self.timeout_patches = []
+        self.non_stop_tooltip_after = None
+        self.non_stop_tooltip_window = None
+        self.measurement_start_time_var = tk.StringVar(
+            value=format_measurement_start_time(None)
+        )
         self.voltage_precision = 3
         self.follow_live = True
         self.user_view_span = None
@@ -182,6 +205,37 @@ class AgilentLogger:
         self.root.after(100, self.process_events)
         self.root.protocol("WM_DELETE_WINDOW", self.close)
 
+    def schedule_non_stop_tooltip(self, _event=None):
+        if self.non_stop_tooltip_after is None:
+            self.non_stop_tooltip_after = self.root.after(
+                500, self.show_non_stop_tooltip
+            )
+
+    def show_non_stop_tooltip(self):
+        self.non_stop_tooltip_after = None
+        if self.non_stop_tooltip_window is not None:
+            return
+        window = tk.Toplevel(self.root)
+        window.wm_overrideredirect(True)
+        window.wm_geometry(
+            f"+{self.non_stop_checkbutton.winfo_rootx()}"
+            f"+{self.non_stop_checkbutton.winfo_rooty() + self.non_stop_checkbutton.winfo_height()}"
+        )
+        ttk.Label(
+            window,
+            text="응답 시간 초과 시에도 측정을 계속하고, 무응답 구간을 빨간색으로 표시합니다.",
+            padding=(6, 3),
+        ).pack()
+        self.non_stop_tooltip_window = window
+
+    def hide_non_stop_tooltip(self, _event=None):
+        if self.non_stop_tooltip_after is not None:
+            self.root.after_cancel(self.non_stop_tooltip_after)
+            self.non_stop_tooltip_after = None
+        if self.non_stop_tooltip_window is not None:
+            self.non_stop_tooltip_window.destroy()
+            self.non_stop_tooltip_window = None
+
     def _build_ui(self):
         utility_bar = ttk.Frame(self.root)
         utility_bar.pack(fill=tk.X, padx=10, pady=(10, 0))
@@ -191,6 +245,12 @@ class AgilentLogger:
             command=self.clear_disk_data,
         )
         self.disk_reset_button.pack(side=tk.RIGHT)
+        ttk.Label(
+            utility_bar,
+            textvariable=self.measurement_start_time_var,
+            foreground="#1b5e20",
+            font=("Segoe UI", 10, "bold"),
+        ).pack(side=tk.RIGHT, padx=(0, 12))
 
         settings = ttk.LabelFrame(self.root, text="계측기 연결 및 측정 설정", padding=10)
         settings.pack(fill=tk.X, padx=10, pady=(4, 5))
@@ -268,11 +328,31 @@ class AgilentLogger:
                 side=tk.LEFT, padx=(2, 8)
             )
 
-        self.start_button = ttk.Button(
-            settings, text="측정 시작", command=self.start, state=tk.DISABLED
+        self.start_button = tk.Button(
+            settings,
+            text="측정 시작",
+            command=self.start,
+            state=tk.DISABLED,
+            background=DISABLED_BUTTON_BACKGROUND,
+            activebackground=DISABLED_BUTTON_BACKGROUND,
+            disabledforeground="#808080",
+            font=("Segoe UI", 9, "bold"),
+            padx=8,
+            pady=2,
         )
         self.start_button.grid(row=1, column=4, sticky=tk.W, padx=4, pady=4)
-        self.stop_button = ttk.Button(settings, text="측정 중지", command=self.stop, state=tk.DISABLED)
+        self.stop_button = tk.Button(
+            settings,
+            text="측정 중지",
+            command=self.stop,
+            state=tk.DISABLED,
+            background=DISABLED_BUTTON_BACKGROUND,
+            activebackground=DISABLED_BUTTON_BACKGROUND,
+            disabledforeground="#808080",
+            font=("Segoe UI", 9, "bold"),
+            padx=8,
+            pady=2,
+        )
         self.stop_button.grid(row=1, column=5, sticky=tk.W, padx=4, pady=4)
         self.csv_button = ttk.Button(settings, text="CSV 저장", command=self.save_csv)
         self.csv_button.grid(
@@ -297,6 +377,21 @@ class AgilentLogger:
             settings, text="COM 연결", command=self.toggle_connection
         )
         self.connection_button.grid(row=1, column=8, sticky=tk.W, padx=4, pady=4)
+        self.non_stop_var = tk.BooleanVar(value=False)
+        self.non_stop_checkbutton = ttk.Checkbutton(
+            settings,
+            text="Non-Stop",
+            variable=self.non_stop_var,
+        )
+        self.non_stop_checkbutton.grid(
+            row=2, column=6, columnspan=3, sticky=tk.W, padx=4, pady=4
+        )
+        self.non_stop_checkbutton.bind(
+            "<Enter>", self.schedule_non_stop_tooltip
+        )
+        self.non_stop_checkbutton.bind(
+            "<Leave>", self.hide_non_stop_tooltip
+        )
 
         ttk.Label(
             settings,
@@ -337,6 +432,7 @@ class AgilentLogger:
             measurement_readouts,
             textvariable=self.current_voltage_var,
             foreground="#000000",
+            font=("Segoe UI", 10, "bold"),
         ).pack(side=tk.LEFT)
         ttk.Label(
             measurement_readouts, text=" (", foreground="#000000"
@@ -351,6 +447,7 @@ class AgilentLogger:
                 measurement_readouts,
                 textvariable=variable,
                 foreground=color,
+                font=("Segoe UI", 10, "bold"),
             ).pack(side=tk.LEFT)
         ttk.Label(
             measurement_readouts, text=")", foreground="#000000"
@@ -369,6 +466,18 @@ class AgilentLogger:
         self.figure.tight_layout()
         self.line, = self.axes.plot(
             [], [], color="#1565c0", linewidth=1.2, marker="o", markersize=3
+        )
+        self.empty_chart_label = self.axes.text(
+            0.5,
+            0.5,
+            "측정 데이터 없음",
+            transform=self.axes.transAxes,
+            ha="center",
+            va="center",
+            color="#757575",
+            fontsize=11,
+            visible=False,
+            zorder=4,
         )
         self.annotation = self.axes.annotate(
             "",
@@ -434,6 +543,38 @@ class AgilentLogger:
 
         ttk.Label(self.root, textvariable=self.status_var, anchor=tk.W, padding=(12, 4)).pack(
             fill=tk.X, side=tk.BOTTOM
+        )
+
+    def set_measurement_button_states(self, start_enabled, stop_enabled):
+        self.start_button.configure(
+            state=tk.NORMAL if start_enabled else tk.DISABLED,
+            background=(
+                START_BUTTON_BACKGROUND
+                if start_enabled
+                else DISABLED_BUTTON_BACKGROUND
+            ),
+            activebackground=(
+                START_BUTTON_ACTIVE_BACKGROUND
+                if start_enabled
+                else DISABLED_BUTTON_BACKGROUND
+            ),
+        )
+        if hasattr(self, "non_stop_checkbutton"):
+            self.non_stop_checkbutton.configure(
+                state=tk.DISABLED if stop_enabled else tk.NORMAL
+            )
+        self.stop_button.configure(
+            state=tk.NORMAL if stop_enabled else tk.DISABLED,
+            background=(
+                STOP_BUTTON_BACKGROUND
+                if stop_enabled
+                else DISABLED_BUTTON_BACKGROUND
+            ),
+            activebackground=(
+                STOP_BUTTON_ACTIVE_BACKGROUND
+                if stop_enabled
+                else DISABLED_BUTTON_BACKGROUND
+            ),
         )
 
     def refresh_recording_usage(self):
@@ -586,9 +727,14 @@ class AgilentLogger:
                 self.root.after_cancel(self.history_update_after)
                 self.history_update_after = None
             self.samples.clear()
+            self.active_timeout_id = None
+            self.timeout_ranges = []
             self.reset_measurement_statistics()
             self.measurement_started_at = None
             self.measurement_stopped_at = None
+            self.measurement_start_time_var.set(
+                format_measurement_start_time(None)
+            )
             self.update_elapsed_time()
             self.follow_live = True
             self.user_view_span = None
@@ -686,7 +832,7 @@ class AgilentLogger:
         self.disconnect_requested = False
         self.set_serial_settings_state(connected=True)
         self.connection_button.configure(text="COM 연결 해제", state=tk.NORMAL)
-        self.start_button.configure(state=tk.NORMAL)
+        self.set_measurement_button_states(start_enabled=True, stop_enabled=False)
         self.error_query_button.configure(state=tk.NORMAL)
         self.status_var.set(f"{port} COM 연결됨")
 
@@ -699,8 +845,9 @@ class AgilentLogger:
         ):
             self.freeze_elapsed_time()
             self.connection_button.configure(text="COM 해제 중...", state=tk.DISABLED)
-            self.start_button.configure(state=tk.DISABLED)
-            self.stop_button.configure(state=tk.DISABLED)
+            self.set_measurement_button_states(
+                start_enabled=False, stop_enabled=False
+            )
             self.error_query_button.configure(state=tk.DISABLED)
             self.stop_event.set()
             self.status_var.set("현재 작업을 중지하고 COM 포트를 해제 중...")
@@ -721,7 +868,9 @@ class AgilentLogger:
                 messagebox.showerror("COM 연결 해제 오류", f"포트를 해제하지 못했습니다.\n{error}")
                 self.disconnect_requested = False
                 self.connection_button.configure(text="COM 연결 해제", state=tk.NORMAL)
-                self.start_button.configure(state=tk.NORMAL)
+                self.set_measurement_button_states(
+                    start_enabled=True, stop_enabled=False
+                )
                 self.error_query_button.configure(state=tk.NORMAL)
                 return False
 
@@ -730,8 +879,9 @@ class AgilentLogger:
         self.disconnect_requested = False
         self.set_serial_settings_state(connected=False)
         self.connection_button.configure(text="COM 연결", state=tk.NORMAL)
-        self.start_button.configure(state=tk.DISABLED)
-        self.stop_button.configure(state=tk.DISABLED)
+        self.set_measurement_button_states(
+            start_enabled=False, stop_enabled=False
+        )
         self.error_query_button.configure(state=tk.DISABLED)
         self.status_var.set("COM 연결 해제됨")
         return True
@@ -806,11 +956,16 @@ class AgilentLogger:
         self.storage_error_message = None
         self.update_chart()
         self.stop_event.clear()
-        self.start_button.configure(state=tk.DISABLED)
-        self.stop_button.configure(state=tk.NORMAL)
+        self.set_measurement_button_states(
+            start_enabled=False, stop_enabled=True
+        )
         self.error_query_button.configure(state=tk.DISABLED)
         self.status_var.set(f"{port} 연결 및 측정 준비 중... | 기록 파일: {self.store.path}")
 
+        started_at = datetime.now()
+        self.measurement_start_time_var.set(
+            format_measurement_start_time(started_at)
+        )
         self.measurement_started_at = time.monotonic()
         self.measurement_stopped_at = None
         self.update_elapsed_time()
@@ -824,24 +979,37 @@ class AgilentLogger:
                 self.parity_var.get(),
                 timeout_seconds,
                 self.instrument,
+                self.non_stop_var.get(),
             ),
             daemon=True,
         )
         self.worker.start()
 
     def measure(
-        self, port, baudrate, interval_ms, handshake, parity, timeout_seconds, instrument=None
+        self,
+        port,
+        baudrate,
+        interval_ms,
+        handshake,
+        parity,
+        timeout_seconds,
+        instrument=None,
+        non_stop=False,
     ):
         options = serial_options_for(port, baudrate, handshake, parity, timeout_seconds)
         try:
             if instrument is None:
                 with serial.Serial(**options) as opened_instrument:
                     self._measure_with_instrument(
-                        opened_instrument, port, interval_ms, timeout_seconds
+                        opened_instrument,
+                        port,
+                        interval_ms,
+                        timeout_seconds,
+                        non_stop,
                     )
             else:
                 self._measure_with_instrument(
-                    instrument, port, interval_ms, timeout_seconds
+                    instrument, port, interval_ms, timeout_seconds, non_stop
                 )
         except (OSError, serial.SerialException, TimeoutError, ValueError) as error:
             LOGGER.exception("Measurement worker stopped")
@@ -853,58 +1021,140 @@ class AgilentLogger:
         finally:
             self.events.put(("stopped", None))
 
-    def _measure_with_instrument(self, instrument, port, interval_ms, timeout_seconds):
+    def _measure_with_instrument(
+        self, instrument, port, interval_ms, timeout_seconds, non_stop=False
+    ):
         self._send_remote_command(instrument)
         self.events.put(("status", f"{port} 연결됨 - DC 전압 측정 중"))
 
         interval_seconds = interval_ms / 1000
         recovery_attempts = 0
-        while not self.stop_event.is_set():
-            cycle_start = time.monotonic()
-            command = b"MEAS:VOLT:DC?\n"
-            instrument.write(command)
-            self.events.put(("raw", ("TX", command)))
-            response_bytes = instrument.readline(MAX_RESPONSE_BYTES)
-            self.events.put(("raw", ("RX", response_bytes)))
-            if not response_bytes:
-                if self.stop_event.is_set():
-                    break
-                recovery_attempts += 1
-                if recovery_attempts > MAX_MEASUREMENT_RECOVERY_ATTEMPTS:
-                    raise TimeoutError(
-                        f"계측기 측정 응답이 연속 {MAX_MEASUREMENT_RECOVERY_ATTEMPTS}회 "
-                        f"없습니다(회당 {timeout_seconds}초). COM 포트, 통신 설정, "
-                        "케이블 결선과 계측기 상태를 확인하세요."
-                    )
+        timeout_started_at = None
+        try:
+            while not self.stop_event.is_set():
+                cycle_start = time.monotonic()
+                command = b"MEAS:VOLT:DC?\n"
+                instrument.write(command)
+                self.events.put(("raw", ("TX", command)))
+                response_bytes = instrument.readline(MAX_RESPONSE_BYTES)
+                self.events.put(("raw", ("RX", response_bytes)))
+                if not response_bytes:
+                    if self.stop_event.is_set():
+                        break
+                    recovery_attempts += 1
+                    if (
+                        recovery_attempts > MAX_MEASUREMENT_RECOVERY_ATTEMPTS
+                        and not non_stop
+                    ):
+                        raise TimeoutError(
+                            f"계측기 측정 응답이 연속 {MAX_MEASUREMENT_RECOVERY_ATTEMPTS}회 "
+                            f"없습니다(회당 {timeout_seconds}초). COM 포트, 통신 설정, "
+                            "케이블 결선과 계측기 상태를 확인하세요."
+                        )
 
+                    if timeout_started_at is None:
+                        timeout_started_at = datetime.now()
+                        self.events.put(
+                            (
+                                "timeout_start",
+                                (timeout_started_at, DEFAULT_TIMEOUT_REASON),
+                            )
+                        )
+                    self.events.put(
+                        (
+                            "status",
+                            "측정 응답이 없어 SYST:ERR?로 계측기 질의 상태를 맞춘 뒤 재시도합니다.",
+                        )
+                    )
+                    self._resynchronize_for_measurement_retry(
+                        instrument, timeout_seconds, non_stop
+                    )
+                    continue
+
+                try:
+                    response = response_bytes.decode(
+                        "ascii", errors="replace"
+                    ).strip()
+                    if not response_bytes.endswith(b"\n"):
+                        raise ValueError(
+                            f"불완전하거나 너무 긴 측정 응답: {response!r}"
+                        )
+                    try:
+                        voltage = float(response)
+                    except ValueError as parse_error:
+                        raise ValueError(
+                            f"계측기에서 숫자가 아닌 응답을 받았습니다: {response}"
+                        ) from parse_error
+                    if not math.isfinite(voltage):
+                        raise ValueError(f"유효하지 않은 측정값: {response}")
+                except ValueError as error:
+                    if not non_stop:
+                        raise
+                    if (
+                        len(response_bytes) >= MAX_RESPONSE_BYTES
+                        and not response_bytes.endswith(b"\n")
+                    ):
+                        instrument.reset_input_buffer()
+                    if timeout_started_at is None:
+                        timeout_started_at = datetime.now()
+                        reason = (
+                            "불완전하거나 너무 긴 측정 응답"
+                            if not response_bytes.endswith(b"\n")
+                            else "유효하지 않은 측정 응답"
+                        )
+                        self.events.put(
+                            ("timeout_start", (timeout_started_at, reason))
+                        )
+                    self.events.put(
+                        (
+                            "status",
+                            f"측정 응답 오류: {error} | 재동기화 후 계속 측정합니다.",
+                        )
+                    )
+                    self._resynchronize_for_measurement_retry(
+                        instrument, timeout_seconds, non_stop
+                    )
+                    continue
+
+                if timeout_started_at is not None:
+                    self.events.put(("timeout_end", datetime.now()))
+                    timeout_started_at = None
+                recovery_attempts = 0
+                self.events.put(("sample", (datetime.now(), voltage)))
+                remaining = interval_seconds - (time.monotonic() - cycle_start)
+                if remaining > 0:
+                    self.stop_event.wait(remaining)
+        finally:
+            if timeout_started_at is not None:
+                self.events.put(("timeout_end", datetime.now()))
+
+    def _resynchronize_for_measurement_retry(
+        self, instrument, timeout_seconds, non_stop
+    ):
+        while not self.stop_event.is_set():
+            try:
+                synchronized = self._resynchronize_instrument(
+                    instrument, timeout_seconds
+                )
+            except (TimeoutError, ValueError) as error:
+                if not non_stop:
+                    raise
                 self.events.put(
                     (
                         "status",
-                        "측정 응답이 없어 SYST:ERR?로 계측기 질의 상태를 맞춘 뒤 재시도합니다.",
+                        f"SYST:ERR? 재동기화 응답 오류: {error} | 계속 재시도합니다.",
                     )
                 )
-                if not self._resynchronize_instrument(instrument, timeout_seconds):
-                    break
                 if self.stop_event.wait(SERIAL_RECOVERY_SETTLE_SECONDS):
-                    break
-                self._send_remote_command(instrument)
+                    return False
                 continue
-
-            response = response_bytes.decode("ascii", errors="replace").strip()
-            if not response_bytes.endswith(b"\n"):
-                raise ValueError(f"불완전하거나 너무 긴 측정 응답: {response!r}")
-            try:
-                voltage = float(response)
-            except ValueError as error:
-                raise ValueError(f"계측기에서 숫자가 아닌 응답을 받았습니다: {response}") from error
-            if not math.isfinite(voltage):
-                raise ValueError(f"유효하지 않은 측정값: {response}")
-
-            recovery_attempts = 0
-            self.events.put(("sample", (datetime.now(), voltage)))
-            remaining = interval_seconds - (time.monotonic() - cycle_start)
-            if remaining > 0:
-                self.stop_event.wait(remaining)
+            if not synchronized:
+                return False
+            if self.stop_event.wait(SERIAL_RECOVERY_SETTLE_SECONDS):
+                return False
+            self._send_remote_command(instrument)
+            return True
+        return False
 
     def _send_remote_command(self, instrument):
         command = b"SYST:REM\n"
@@ -956,7 +1206,9 @@ class AgilentLogger:
             return
 
         parity = self.parity_var.get()
-        self.start_button.configure(state=tk.DISABLED)
+        self.set_measurement_button_states(
+            start_enabled=False, stop_enabled=False
+        )
         self.error_query_button.configure(state=tk.DISABLED)
         port = self.connected_port
         self.status_var.set(f"{port}에서 SYST:ERR? 응답 대기 중...")
@@ -1018,7 +1270,9 @@ class AgilentLogger:
     def stop(self):
         self.stop_event.set()
         self.freeze_elapsed_time()
-        self.stop_button.configure(state=tk.DISABLED)
+        self.set_measurement_button_states(
+            start_enabled=False, stop_enabled=False
+        )
         self.status_var.set("측정 중지 중...")
 
     def process_events(self):
@@ -1066,6 +1320,50 @@ class AgilentLogger:
                         f"{self.format_voltage(voltage)} V | "
                         f"{self.sample_count:,}개 | 기록: {self.store.path.name}"
                     )
+                elif event == "timeout_start":
+                    if self.store is None or self.storage_error_reported:
+                        continue
+                    timestamp, reason = payload
+                    try:
+                        self.active_timeout_id = self.store.start_timeout(
+                            timestamp, reason
+                        )
+                    except (OSError, sqlite3.Error) as error:
+                        LOGGER.exception("Timeout interval storage failed")
+                        self.stop_event.set()
+                        self.storage_error_reported = True
+                        self.storage_error_message = str(error)
+                        self.status_var.set(f"측정 기록 저장 오류: {error}")
+                        messagebox.showerror(
+                            "측정 기록 저장 오류",
+                            f"무응답 구간을 기록하지 못했습니다.\n{error}",
+                        )
+                        continue
+                    self.status_var.set(
+                        f"측정 응답 누락 ({reason}) | "
+                        f"{timestamp:%Y-%m-%d %H:%M:%S}"
+                    )
+                    changed = self.follow_live
+                elif event == "timeout_end":
+                    if self.store is None or self.storage_error_reported:
+                        continue
+                    if self.active_timeout_id is None:
+                        raise RuntimeError("Timeout interval ended without a start event")
+                    try:
+                        self.store.end_timeout(self.active_timeout_id, payload)
+                    except (OSError, sqlite3.Error, ValueError) as error:
+                        LOGGER.exception("Timeout interval storage failed")
+                        self.stop_event.set()
+                        self.storage_error_reported = True
+                        self.storage_error_message = str(error)
+                        self.status_var.set(f"측정 기록 저장 오류: {error}")
+                        messagebox.showerror(
+                            "측정 기록 저장 오류",
+                            f"무응답 구간의 종료 시각을 기록하지 못했습니다.\n{error}",
+                        )
+                        continue
+                    self.active_timeout_id = None
+                    changed = self.follow_live
                 elif event == "status":
                     if not self.disconnect_requested:
                         self.status_var.set(payload)
@@ -1095,8 +1393,9 @@ class AgilentLogger:
                     if self.disconnect_requested:
                         self.release_serial_connection()
                     else:
-                        self.start_button.configure(state=tk.NORMAL)
-                        self.stop_button.configure(state=tk.DISABLED)
+                        self.set_measurement_button_states(
+                            start_enabled=True, stop_enabled=False
+                        )
                         self.error_query_button.configure(state=tk.NORMAL)
                     if self.stop_event.is_set() and self.instrument is not None:
                         if self.storage_error_message:
@@ -1113,7 +1412,9 @@ class AgilentLogger:
                     if self.disconnect_requested:
                         self.release_serial_connection()
                     else:
-                        self.start_button.configure(state=tk.NORMAL)
+                        self.set_measurement_button_states(
+                            start_enabled=True, stop_enabled=False
+                        )
                         self.error_query_button.configure(state=tk.NORMAL)
                 elif event == "export_done":
                     kind, path, error = payload
@@ -1127,6 +1428,8 @@ class AgilentLogger:
         except queue.Empty:
             pass
 
+        if getattr(self, "active_timeout_id", None) is not None and self.follow_live:
+            changed = True
         if raw_lines:
             self.raw_text.insert(tk.END, "\n".join(raw_lines) + "\n")
             line_count = int(self.raw_text.index(tk.END).split(".")[0])
@@ -1370,13 +1673,32 @@ class AgilentLogger:
         if bounds is None:
             self.samples = []
             self.line.set_data([], [])
-            self.axes.set_xlim(0, 1)
+            center = date2num(datetime.now())
+            time_padding = 0.5 / 86400
+            self.axes.set_xlim(center - time_padding, center + time_padding)
             self.axes.set_ylim(0, 1)
+            self.axes.yaxis.set_major_locator(MaxNLocator(nbins=6))
             self.view_start = None
             self.view_end = None
+            self.timeout_ranges = []
         else:
             recent = self.store.recent(1000)
-            live_start, live_end = self.chart_time_limits(recent)
+            if recent:
+                live_start, live_end = self.chart_time_limits(recent)
+            else:
+                first_time, last_time = date2num(bounds)
+                time_padding = max(
+                    (last_time - first_time) * 0.05, 0.5 / 86400
+                )
+                live_start = first_time - time_padding
+                live_end = last_time + time_padding
+            if getattr(self, "active_timeout_id", None) is not None:
+                live_end = max(
+                    live_end,
+                    date2num(datetime.now()) + max(
+                        (live_end - live_start) * 0.05, 0.5 / 86400
+                    ),
+                )
             if self.follow_live:
                 if self.user_view_span is None:
                     self.view_start, self.view_end = live_start, live_end
@@ -1397,6 +1719,28 @@ class AgilentLogger:
             self.axes.set_xlim(self.view_start, self.view_end)
             self.update_voltage_limits(self.samples)
             self.figure.autofmt_xdate()
+            self.timeout_ranges = self.store.timeout_ranges(
+                num2date(self.view_start).replace(tzinfo=None),
+                num2date(self.view_end).replace(tzinfo=None),
+            )
+
+        if hasattr(self, "empty_chart_label"):
+            self.empty_chart_label.set_visible(bounds is None)
+        for patch in getattr(self, "timeout_patches", ()):
+            patch.remove()
+        self.timeout_patches = []
+        for started_at, ended_at, _reason in self.timeout_ranges:
+            self.timeout_patches.append(
+                self.axes.axvspan(
+                    date2num(started_at),
+                    date2num(ended_at),
+                    facecolor="#e53935",
+                    edgecolor="#e53935",
+                    alpha=0.22,
+                    linewidth=1,
+                    zorder=0,
+                )
+            )
 
         voltage_formatter = FormatStrFormatter(f"%.{self.voltage_precision}f")
         self.axes.yaxis.set_major_formatter(voltage_formatter)
@@ -1424,6 +1768,32 @@ class AgilentLogger:
             self.hide_chart_annotation()
             return
         visible = self.samples
+        data_x, data_y = self.axes.transData.inverted().transform((x, y))
+        for started_at, ended_at, reason in getattr(
+            self, "timeout_ranges", ()
+        ):
+            if date2num(started_at) <= data_x <= date2num(ended_at):
+                self.annotation.xy = (data_x, data_y)
+                reason_label = (
+                    "계측기 응답 없음 (timeout)"
+                    if reason == DEFAULT_TIMEOUT_REASON
+                    else f"계측기 응답 오류: {reason}"
+                )
+                self.annotation.set_text(
+                    reason_label
+                    + "\n"
+                    + f"{started_at:%Y-%m-%d %H:%M:%S.%f}"[:-3]
+                    + " ~ "
+                    + f"{ended_at:%Y-%m-%d %H:%M:%S.%f}"[:-3]
+                )
+                bbox_patch = self.annotation.get_bbox_patch()
+                if bbox_patch is not None:
+                    bbox_patch.set(facecolor="#fff3f3", edgecolor="#d32f2f")
+                if self.annotation.arrow_patch is not None:
+                    self.annotation.arrow_patch.set_color("#d32f2f")
+                self.annotation.set_visible(True)
+                self.canvas.draw_idle()
+                return
         if not visible:
             self.hide_chart_annotation()
             return
@@ -1450,6 +1820,11 @@ class AgilentLogger:
             f"{timestamp:%Y-%m-%d %H:%M:%S.%f}"[:-3]
             + f"\n{self.format_voltage(displayed_voltage)} V"
         )
+        bbox_patch = self.annotation.get_bbox_patch()
+        if bbox_patch is not None:
+            bbox_patch.set(facecolor="white", edgecolor="#1565c0")
+        if self.annotation.arrow_patch is not None:
+            self.annotation.arrow_patch.set_color("#1565c0")
         self.annotation.set_visible(True)
         self.canvas.draw_idle()
 
@@ -1518,7 +1893,9 @@ class AgilentLogger:
         self.start_export("Excel", path)
 
     def start_export(self, kind, output_path):
-        if self.store is None or self.sample_count == 0:
+        if self.store is None or (
+            self.sample_count == 0 and self.store.timeout_count() == 0
+        ):
             messagebox.showwarning("저장할 데이터 없음", "먼저 전압 측정을 시작하세요.")
             return
         if self.export_worker and self.export_worker.is_alive():

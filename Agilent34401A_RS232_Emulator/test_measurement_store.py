@@ -1,4 +1,5 @@
 import csv
+import sqlite3
 import tempfile
 import unittest
 from datetime import datetime, timedelta
@@ -69,6 +70,66 @@ class MeasurementStoreTests(unittest.TestCase):
         self.assertEqual(reopened.count(), 100)
         self.assertEqual(reopened.bounds(), (self.first_time, self.first_time + timedelta(seconds=99)))
 
+    def test_timeout_intervals_are_persistent_and_extend_recording_bounds(self):
+        started_at = self.first_time + timedelta(seconds=2)
+        ended_at = self.first_time + timedelta(seconds=8)
+        timeout_id = self.store.start_timeout(started_at)
+        self.store.end_timeout(timeout_id, ended_at)
+
+        self.assertEqual(self.store.count(), 0)
+        self.assertEqual(self.store.timeout_count(), 1)
+        self.assertEqual(self.store.bounds(), (started_at, ended_at))
+        self.assertEqual(
+            self.store.timeout_ranges(started_at, ended_at),
+            [(started_at, ended_at, "timeout / 응답 없음")],
+        )
+
+        self.store.close()
+        reopened = MeasurementStore(self.database_path)
+        self.addCleanup(reopened.close)
+        self.assertEqual(
+            reopened.timeout_ranges(started_at, ended_at),
+            [(started_at, ended_at, "timeout / 응답 없음")],
+        )
+
+    def test_existing_timeout_table_is_migrated_with_a_default_reason(self):
+        database_path = Path(self.temporary_directory.name) / "legacy.sqlite3"
+        with sqlite3.connect(database_path) as connection:
+            connection.execute(
+                "CREATE TABLE measurement_timeouts ("
+                "id INTEGER PRIMARY KEY, started_at TEXT NOT NULL, ended_at TEXT)"
+            )
+        store = MeasurementStore(database_path)
+        self.addCleanup(store.close)
+        started_at = self.first_time
+        timeout_id = store.start_timeout(started_at)
+        store.end_timeout(timeout_id, started_at + timedelta(seconds=2))
+
+        self.assertEqual(
+            store.timeout_ranges(started_at, started_at + timedelta(seconds=2)),
+            [(started_at, started_at + timedelta(seconds=2), "timeout / 응답 없음")],
+        )
+
+    def test_timeout_reason_is_preserved_in_database_and_exports(self):
+        started_at = self.first_time + timedelta(seconds=2)
+        ended_at = self.first_time + timedelta(seconds=4)
+        reason = "불완전하거나 너무 긴 측정 응답"
+        timeout_id = self.store.start_timeout(started_at, reason)
+        self.store.end_timeout(timeout_id, ended_at)
+        self.store.flush()
+        output_path = Path(self.temporary_directory.name) / "malformed.csv"
+
+        self.assertEqual(
+            self.store.timeout_ranges(started_at, ended_at),
+            [(started_at, ended_at, reason)],
+        )
+
+        MeasurementStore.export_csv(self.database_path, output_path)
+
+        with output_path.open(encoding="utf-8-sig", newline="") as file:
+            rows = list(csv.reader(file))
+        self.assertEqual(rows[1][2], reason)
+
     def test_long_range_plot_reads_minute_extrema_without_all_raw_rows(self):
         voltages = [float(index % 5) for index in range(120)]
         voltages[23] = -20.0
@@ -88,6 +149,8 @@ class MeasurementStoreTests(unittest.TestCase):
 
     def test_csv_export_streams_all_samples(self):
         self.add_samples([1.25, 2.5, 3.75])
+        timeout_id = self.store.start_timeout(self.first_time + timedelta(seconds=3))
+        self.store.end_timeout(timeout_id, self.first_time + timedelta(seconds=5))
         self.store.flush()
         output_path = Path(self.temporary_directory.name) / "result.csv"
 
@@ -95,9 +158,30 @@ class MeasurementStoreTests(unittest.TestCase):
 
         with output_path.open(encoding="utf-8-sig", newline="") as file:
             rows = list(csv.reader(file))
-        self.assertEqual(rows[0], ["시간", "전압 (V)"])
-        self.assertEqual(len(rows), 4)
-        self.assertEqual(rows[-1][1], "3.75")
+        self.assertEqual(rows[0], ["시간", "전압 (V)", "상태", "종료 시간"])
+        self.assertEqual(len(rows), 5)
+        self.assertEqual(rows[2][1], "2.5")
+        self.assertEqual(rows[4][1:], ["", "timeout / 응답 없음", "2026-11-24 13:30:05.000"])
+
+    def test_excel_export_includes_timeout_as_a_blank_voltage_row(self):
+        self.add_samples([1.25])
+        timeout_id = self.store.start_timeout(self.first_time + timedelta(seconds=3))
+        self.store.end_timeout(timeout_id, self.first_time + timedelta(seconds=5))
+        self.store.flush()
+        output_path = Path(self.temporary_directory.name) / "result.xlsx"
+
+        MeasurementStore.export_excel(self.database_path, output_path)
+
+        workbook = load_workbook(output_path, read_only=True)
+        self.addCleanup(workbook.close)
+        rows = list(workbook.active.iter_rows(values_only=True))
+        self.assertEqual(rows[0], ("시간", "전압 (V)", "상태", "종료 시간"))
+        self.assertEqual(rows[1][1], 1.25)
+        self.assertIsNone(rows[1][2])
+        self.assertEqual(
+            rows[2][1:],
+            (None, "timeout / 응답 없음", self.first_time + timedelta(seconds=5)),
+        )
 
     def test_excel_export_splits_rows_across_sheets(self):
         self.add_samples([1.25, 2.5, 3.75, 4.0, 5.0])

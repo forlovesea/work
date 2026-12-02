@@ -33,6 +33,22 @@ class MeasurementIntervalTests(unittest.TestCase):
                     main.measurement_interval_ms(*values)
 
 
+class MeasurementStartTimeTests(unittest.TestCase):
+    def test_start_time_uses_requested_display_format(self):
+        started_at = datetime(2026, 12, 1, 17, 7, 30)
+
+        self.assertEqual(
+            main.format_measurement_start_time(started_at),
+            "*측정 시작: 2026.12.01 17:07:30",
+        )
+
+    def test_missing_start_time_uses_placeholder(self):
+        self.assertEqual(
+            main.format_measurement_start_time(None),
+            "*측정 시작: --",
+        )
+
+
 class DiskRecordingManagementTests(unittest.TestCase):
     def make_app(self):
         app = main.AgilentLogger.__new__(main.AgilentLogger)
@@ -48,6 +64,7 @@ class DiskRecordingManagementTests(unittest.TestCase):
         app.reset_measurement_statistics = Mock()
         app.measurement_started_at = None
         app.measurement_stopped_at = None
+        app.measurement_start_time_var = Mock()
         app.update_elapsed_time = Mock()
         app.follow_live = True
         app.user_view_span = None
@@ -151,6 +168,7 @@ class FakeInstrument:
         self.stop_on_response = stop_on_response
         self.stop_response = stop_response
         self.commands = []
+        self.input_buffer_resets = 0
 
     def __enter__(self):
         return self
@@ -164,6 +182,9 @@ class FakeInstrument:
 
     def flush(self):
         pass
+
+    def reset_input_buffer(self):
+        self.input_buffer_resets += 1
 
     def readline(self, size=-1):
         response = self.responses.pop(0) if self.responses else b""
@@ -294,6 +315,112 @@ class RawSerialDataTests(unittest.TestCase):
             events,
         )
 
+    def test_non_stop_measurement_continues_after_repeated_timeouts(self):
+        logger = self.make_logger()
+        response = b"+1.76522660E+00\r\n"
+        responses = []
+        for _ in range(main.MAX_MEASUREMENT_RECOVERY_ATTEMPTS + 1):
+            responses.extend((b"", b'+0,"No error"\r\n'))
+        responses.append(response)
+        instrument = FakeInstrument(
+            responses,
+            logger.stop_event,
+            stop_on_response=False,
+            stop_response=response,
+        )
+
+        with patch.object(logger.stop_event, "wait", return_value=False):
+            logger._measure_with_instrument(
+                instrument, "COM1", 1000, 10, non_stop=True
+            )
+
+        events = list(logger.events.queue)
+        self.assertEqual(
+            [payload for event, payload in events if event == "sample"],
+            [(unittest.mock.ANY, 1.76522660)],
+        )
+        self.assertEqual(
+            [event for event, _ in events].count("timeout_start"), 1
+        )
+        self.assertEqual(
+            [event for event, _ in events].count("timeout_end"), 1
+        )
+        self.assertEqual(
+            instrument.commands.count(b"MEAS:VOLT:DC?\n"),
+            main.MAX_MEASUREMENT_RECOVERY_ATTEMPTS + 2,
+        )
+
+    def test_non_stop_retries_when_error_queue_resynchronization_times_out(self):
+        logger = self.make_logger()
+        response = b"+1.76522660E+00\r\n"
+        instrument = FakeInstrument(
+            [b"", b"", b'+0,"No error"\r\n', response],
+            logger.stop_event,
+            stop_on_response=False,
+            stop_response=response,
+        )
+
+        with patch.object(logger.stop_event, "wait", return_value=False):
+            logger._measure_with_instrument(
+                instrument, "COM1", 1000, 10, non_stop=True
+            )
+
+        self.assertEqual(instrument.commands.count(b"SYST:ERR?\n"), 2)
+        self.assertEqual(
+            len([event for event, _ in logger.events.queue if event == "sample"]),
+            1,
+        )
+
+    def test_non_stop_recovers_from_incomplete_and_invalid_measurement_responses(self):
+        good_response = b"+1.76522660E+00\r\n"
+        invalid_responses = (
+            b"1.23",
+            b"1" * main.MAX_RESPONSE_BYTES,
+            b"not-a-number\n",
+            b"nan\n",
+        )
+        for invalid_response in invalid_responses:
+            with self.subTest(invalid_response=invalid_response[:20]):
+                logger = self.make_logger()
+                instrument = FakeInstrument(
+                    [invalid_response, b'+0,"No error"\r\n', good_response],
+                    logger.stop_event,
+                    stop_on_response=False,
+                    stop_response=good_response,
+                )
+                with patch.object(logger.stop_event, "wait", return_value=False):
+                    logger._measure_with_instrument(
+                        instrument, "COM1", 1000, 10, non_stop=True
+                    )
+
+                events = list(logger.events.queue)
+                self.assertEqual(
+                    [payload for event, payload in events if event == "sample"],
+                    [(unittest.mock.ANY, 1.76522660)],
+                )
+                self.assertEqual(
+                    [event for event, _ in events].count("timeout_start"), 1
+                )
+                self.assertEqual(
+                    [event for event, _ in events].count("timeout_end"), 1
+                )
+                self.assertFalse(any(event == "error" for event, _ in events))
+                reason = next(
+                    payload[1]
+                    for event, payload in events
+                    if event == "timeout_start"
+                )
+                self.assertEqual(
+                    reason,
+                    "불완전하거나 너무 긴 측정 응답"
+                    if not invalid_response.endswith(b"\n")
+                    else "유효하지 않은 측정 응답",
+                )
+                self.assertEqual(
+                    instrument.input_buffer_resets,
+                    int(len(invalid_response) >= main.MAX_RESPONSE_BYTES),
+                )
+
     def test_measurement_uses_seven_bit_even_parity_when_selected(self):
         _, _, serial_factory = self.run_measurement(b"1.0\r\n", parity="짝수")
 
@@ -337,6 +464,46 @@ class RawSerialDataTests(unittest.TestCase):
 
         self.assertEqual(serial_factory.call_args.kwargs["bytesize"], main.serial.SEVENBITS)
         self.assertEqual(serial_factory.call_args.kwargs["parity"], main.serial.PARITY_EVEN)
+
+
+class MeasurementButtonStateTests(unittest.TestCase):
+    def make_app(self):
+        app = main.AgilentLogger.__new__(main.AgilentLogger)
+        app.start_button = Mock()
+        app.stop_button = Mock()
+        return app
+
+    def test_idle_state_shows_green_start_and_gray_disabled_stop(self):
+        app = self.make_app()
+
+        app.set_measurement_button_states(start_enabled=True, stop_enabled=False)
+
+        app.start_button.configure.assert_called_once_with(
+            state=main.tk.NORMAL,
+            background=main.START_BUTTON_BACKGROUND,
+            activebackground=main.START_BUTTON_ACTIVE_BACKGROUND,
+        )
+        app.stop_button.configure.assert_called_once_with(
+            state=main.tk.DISABLED,
+            background=main.DISABLED_BUTTON_BACKGROUND,
+            activebackground=main.DISABLED_BUTTON_BACKGROUND,
+        )
+
+    def test_measuring_state_shows_gray_disabled_start_and_red_stop(self):
+        app = self.make_app()
+
+        app.set_measurement_button_states(start_enabled=False, stop_enabled=True)
+
+        app.start_button.configure.assert_called_once_with(
+            state=main.tk.DISABLED,
+            background=main.DISABLED_BUTTON_BACKGROUND,
+            activebackground=main.DISABLED_BUTTON_BACKGROUND,
+        )
+        app.stop_button.configure.assert_called_once_with(
+            state=main.tk.NORMAL,
+            background=main.STOP_BUTTON_BACKGROUND,
+            activebackground=main.STOP_BUTTON_ACTIVE_BACKGROUND,
+        )
 
 
 class ConnectionControlTests(unittest.TestCase):
@@ -497,6 +664,9 @@ class ChartUpdateTests(unittest.TestCase):
         app.view_end = None
         app.history_update_after = None
         app.chart_pointer = None
+        app.active_timeout_id = None
+        app.timeout_ranges = []
+        app.timeout_patches = []
         app.root = Mock()
         app.history_scrollbar = Mock()
         app.figure = main.Figure(figsize=(4, 3), dpi=100)
@@ -622,6 +792,81 @@ class ChartUpdateTests(unittest.TestCase):
         self.assertTrue(app.annotation.get_visible())
         self.assertIn("1.769 V", app.annotation.get_text())
         self.assertIn("2026-11-24 13:30:00", app.annotation.get_text())
+
+    def test_timeout_interval_is_shaded_and_hovered_as_no_response(self):
+        first_time = datetime(2026, 11, 24, 13, 30, 0)
+        app = self.make_app(
+            [(first_time, 1.0), (first_time + timedelta(seconds=2), 2.0)]
+        )
+        timeout_start = first_time + timedelta(milliseconds=500)
+        timeout_end = first_time + timedelta(milliseconds=1500)
+        timeout_id = app.store.start_timeout(timeout_start)
+        app.store.end_timeout(timeout_id, timeout_end)
+
+        app.update_chart()
+
+        self.assertEqual(len(app.timeout_patches), 1)
+        x, y = app.axes.transData.transform(
+            (main.date2num(first_time + timedelta(seconds=1)), 1.5)
+        )
+        app.on_chart_motion(MouseEvent("motion_notify_event", app.canvas, x, y))
+
+        self.assertTrue(app.annotation.get_visible())
+        self.assertIn("timeout", app.annotation.get_text())
+        self.assertIn("계측기 응답 없음", app.annotation.get_text())
+
+    def test_hovering_a_malformed_response_gap_shows_its_reason(self):
+        first_time = datetime(2026, 11, 24, 13, 30, 0)
+        app = self.make_app(
+            [(first_time, 1.0), (first_time + timedelta(seconds=2), 2.0)]
+        )
+        timeout_start = first_time + timedelta(milliseconds=500)
+        timeout_end = first_time + timedelta(milliseconds=1500)
+        timeout_id = app.store.start_timeout(
+            timeout_start, "불완전하거나 너무 긴 측정 응답"
+        )
+        app.store.end_timeout(timeout_id, timeout_end)
+        app.update_chart()
+
+        x, y = app.axes.transData.transform(
+            (main.date2num(first_time + timedelta(seconds=1)), 1.5)
+        )
+        app.on_chart_motion(MouseEvent("motion_notify_event", app.canvas, x, y))
+
+        self.assertIn("계측기 응답 오류", app.annotation.get_text())
+        self.assertIn("불완전하거나 너무 긴 측정 응답", app.annotation.get_text())
+
+    def test_timeout_only_recording_is_visible_without_voltage_samples(self):
+        app = self.make_app([])
+        started_at = datetime(2026, 11, 24, 13, 30, 0)
+        timeout_id = app.store.start_timeout(started_at)
+        app.store.end_timeout(timeout_id, started_at + timedelta(seconds=2))
+
+        app.update_chart()
+
+        self.assertEqual(app.samples, [])
+        self.assertEqual(len(app.timeout_patches), 1)
+
+    def test_empty_chart_after_clearing_data_resets_time_and_voltage_ticks(self):
+        first_time = datetime(2026, 11, 24, 13, 30, 0)
+        app = self.make_app([(first_time, 1.234), (first_time + timedelta(seconds=1), 1.235)])
+        app.empty_chart_label = app.axes.text(
+            0.5,
+            0.5,
+            "측정 데이터 없음",
+            transform=app.axes.transAxes,
+            visible=False,
+        )
+        app.store = None
+
+        app.update_chart()
+
+        x_min, x_max = app.axes.get_xlim()
+        y_tick_labels = app.axes.get_yticklabels()
+        self.assertNotEqual(main.num2date(x_min).year, 1970)
+        self.assertLess(x_max - x_min, 2 / 86400)
+        self.assertLessEqual(len(y_tick_labels), 8)
+        self.assertTrue(app.empty_chart_label.get_visible())
 
     def test_measurement_status_uses_selected_precision(self):
         app = main.AgilentLogger.__new__(main.AgilentLogger)

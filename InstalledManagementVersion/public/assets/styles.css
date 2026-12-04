@@ -1966,6 +1966,11 @@ h2 {
     box-shadow: 0 5px 18px rgba(65, 108, 80, .04);
 }
 .connection-heading { display: flex; align-items: center; justify-content: space-between; gap: 16px; }
+.connection-details > summary { cursor: pointer; list-style: none; }
+.connection-details > summary::-webkit-details-marker { display: none; }
+.connection-toggle { flex-shrink: 0; color: #436b53; font-size: 12px; }
+.connection-collapse, .connection-details[open] .connection-expand { display: none; }
+.connection-details[open] .connection-collapse { display: inline; }
 .connection-heading .eyebrow { margin: 0 0 4px; color: #648773; font-size: 10px; font-weight: 500; letter-spacing: .1em; }
 .connection-heading h2 { margin: 0; color: #345640; font-size: 19px; font-weight: 600; letter-spacing: -.5px; }
 .connection-counts { margin: 16px 0 8px; color: #3f6951; font-size: 14px; font-weight: 500; }

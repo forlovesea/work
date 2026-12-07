@@ -1,6 +1,6 @@
-param([switch]$IncludeWatchdog, [switch]$IncludeService)
+﻿param([switch]$IncludeWatchdog, [switch]$IncludeService)
 $ErrorActionPreference = 'Stop'
-$version = '0.3.0'
+$version = '0.3.6'
 $clientExeName = "PCRemoteControl-v$version.exe"
 $releaseDir = Join-Path $PSScriptRoot "release/v$version"
 $publishDir = Join-Path $PSScriptRoot "Client/obj/publish-v$version"
@@ -109,6 +109,7 @@ if ($IncludeWatchdog) {
 $releaseExecutables = @((Join-Path $releaseDir $clientExeName))
 if ($IncludeService) {
     & "$PSScriptRoot/build-service.ps1"
+    $releaseExecutables += Join-Path $releaseDir "PCRemoteControl.Target-v$version.exe"
 }
 if ($IncludeWatchdog) {
     $releaseExecutables += Join-Path $releaseDir "PCRemoteControl.Watchdog-v$version.exe"
@@ -119,3 +120,8 @@ $releaseExecutables |
         '{0}  {1}' -f $hash, [IO.Path]::GetFileName($_)
     } |
     Set-Content -LiteralPath "$releaseDir/SHA256SUMS-v$version.txt" -Encoding ascii
+
+Copy-Item -LiteralPath "$PSScriptRoot/server/relay.py" -Destination "$releaseDir/relay.py" -Force
+Copy-Item -LiteralPath "$PSScriptRoot/README.md" -Destination "$releaseDir/README.md" -Force
+$relayHash = (Get-FileHash -LiteralPath "$releaseDir/relay.py" -Algorithm SHA256).Hash.ToLowerInvariant()
+'{0}  relay.py' -f $relayHash | Add-Content -LiteralPath "$releaseDir/SHA256SUMS-v$version.txt" -Encoding ascii

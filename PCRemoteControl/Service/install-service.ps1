@@ -1,9 +1,11 @@
-# Run on the TARGET from an elevated Windows PowerShell. Does not change firewall/UAC/SAS policy.
+﻿# Run on the TARGET from an elevated Windows PowerShell. Does not change firewall/UAC/SAS policy.
 param(
     [string]$Server,
     [ValidateRange(1,65535)][int]$Port = 61000,
     [string]$Name = "$env:COMPUTERNAME (Service)",
     [switch]$Uninstall,
+    [ValidateRange(0,10)][int]$ReconnectAttempts = 3,
+    [ValidateSet("true","false")][string]$HideTargetScreen = "true",
     [ValidateSet('Install','Start','Stop','Remove')][string]$Action = 'Install'
 )
 $ErrorActionPreference = 'Stop'
@@ -89,7 +91,7 @@ try {
     $protectedKey = [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($keyBytes, $null, 'LocalMachine'))
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $keyHash = ([BitConverter]::ToString($sha.ComputeHash($keyBytes))).Replace('-', '').ToLowerInvariant() } finally { $sha.Dispose() }
-    @{ Server=$Server; Port=$Port; Id=$deviceId; Name=$Name; ProtectedKey=$protectedKey } | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding UTF8
+    @{ Server=$Server; Port=$Port; Id=$deviceId; Name=$Name; ProtectedKey=$protectedKey; HideTargetScreen=($HideTargetScreen -eq "true"); ReconnectAttempts=$ReconnectAttempts } | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding UTF8
     $registration = @{}; $registration[$deviceId] = $keyHash
     $registration | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dataDir 'relay-registration.json') -Encoding UTF8
 } finally { [Array]::Clear($keyBytes, 0, $keyBytes.Length); $keyText = $null }

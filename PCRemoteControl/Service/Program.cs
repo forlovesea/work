@@ -1,4 +1,4 @@
-using System.Security.Principal;
+﻿using System.Security.Principal;
 using System.Text.Json;
 
 namespace PCRemoteControl;
@@ -45,7 +45,7 @@ static class Program
                 {
                     try
                     {
-                        using var broker = new WorkerBroker();
+                        using var broker = new WorkerBroker(hideTargetScreen: false, lockOnExit: false);
                         var result = await broker.Request(new { action = "capture" }, token);
                         if (result.TryGetProperty("error", out var error)) throw new IOException(error.GetString());
                         await broker.Request(new { action = "release" }, token);
@@ -105,18 +105,5 @@ static class DiagnosticLog
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-    }
-}
-
-sealed record ServiceConfig(string Server, int Port, string Id, string Name, string ProtectedKey)
-{
-    public static ServiceConfig Load()
-    {
-        var value = JsonSerializer.Deserialize<ServiceConfig>(File.ReadAllText(Path.Combine(Program.DataDirectory, "config.json")))
-            ?? throw new IOException("Service configuration missing.");
-        if (string.IsNullOrWhiteSpace(value.Server) || value.Server.Length > 255 || value.Port is < 1 or > 65535 ||
-            value.Id.Length is < 1 or > 80 || value.Name.Length is < 1 or > 80)
-            throw new IOException("Invalid service configuration.");
-        return value;
     }
 }

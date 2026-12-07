@@ -1,8 +1,8 @@
-# 로그인·잠금 화면용 TARGET 서비스 (v0.3.1)
+﻿# 로그인·잠금 화면용 TARGET 서비스 (v0.3.3)
 
 ## EXE 하나로 설치·실행
 
-사내 PC에 `release/v0.3.1/PCRemoteControl.Target-v0.3.1.exe` **한 개만** 복사하고 더블클릭합니다. Windows 관리자 권한 요청을 허용하면 서비스 관리 화면이 열립니다. Relay 주소·포트·TARGET 이름을 확인하고 **설치 / 설정 저장 후 시작**을 누르세요. PowerShell 창이나 명령 입력, 별도 PS1 파일이 필요 없습니다.
+사내 PC에 `release/v0.3.3/PCRemoteControl.Target-v0.3.3.exe` **한 개만** 복사하고 더블클릭합니다. Windows 관리자 권한 요청을 허용하면 서비스 관리 화면이 열립니다. Relay 주소·포트·TARGET 이름을 확인하고 **설치 / 설정 저장 후 시작**을 누르세요. PowerShell 창이나 명령 입력, 별도 PS1 파일이 필요 없습니다.
 
 설치 후 Windows가 부팅할 때 서비스를 자동으로 실행합니다. 관리 창을 닫아도 원격 연결은 유지되며 매일 EXE를 실행할 필요가 없습니다. 같은 EXE를 다시 열어 시작·중지·제거를 할 수 있습니다. 관리 창을 열 때는 관리자 권한 요청이 표시됩니다. 제거는 서비스만 제거하고 설정·기기 키는 보존합니다.
 
@@ -102,3 +102,22 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-service.ps1 -Unins
 각 단계에서 양쪽 로그의 시각을 함께 기록하되 비밀번호·PIN이나 화면 내용은 기록하지 않습니다. 이 구현은 시스템 서비스에 창을 만들지 않고 별도 프로세스를 사용하며, IPC는 LocalSystem 제한 및 양방향 프로세스 ID 확인을 적용합니다. 이전 데스크톱/모니터에서 전송된 입력은 거부합니다.
 
 설계 근거: [Microsoft SetThreadDesktop](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setthreaddesktop), [CreateProcessAsUser](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessasuserw), [SendSAS](https://learn.microsoft.com/en-us/windows/win32/api/sas/nf-sas-sendsas).
+
+
+### v0.3.4 화면 감추기
+
+서비스 관리 창의 **HOST 접속 중 TARGET 모니터 화면 감추기**는 기본 켜짐입니다. **설치 / 설정 저장 후 시작**으로 적용합니다. 명령줄 설치는 `-HideTargetScreen false`로 해제할 수 있습니다. 기존 설정에 항목이 없어도 켜짐으로 취급합니다.
+감추기 사용 시 모든 일반 데스크톱 모니터에 검은 가림 창을 표시하며 HOST 캡처에서는 제외합니다. 종료 시 자동 복원됩니다. Windows 10 2004 이상이 필요합니다. 잠금·로그인·UAC 화면은 감출 수 없어 해당 화면의 캡처/입력과 Ctrl+Alt+Del을 차단합니다. 로그인 전 제어가 필요하면 이 옵션을 끄고 저장하세요. 이 기능은 소프트웨어 가림이며 로컬 시스템 조작이나 다른 최상위 창에 대한 완전한 보안 경계는 아닙니다.
+
+
+### v0.3.5 추가 설정
+
+원격접속 최종 종료 시 TARGET을 잠급니다. 통신 장애일 때는 화면 가림을 유지한 채 복구를 기다립니다. **재접속 횟수** 기본 3회(0~10회), 설치 스크립트 인자는 `-ReconnectAttempts 3`입니다. 양쪽 설정 중 낮은 횟수를 적용합니다. 수동 종료는 재시도하지 않습니다. 세션 종료 후에도 서비스는 다음 HOST 접속을 위한 Relay 연결을 유지합니다.
+HOST 캡처 버튼으로 PrtSc / Alt+PrtSc / Win+PrtSc / Win+Shift+S를 전송할 수 있습니다. 캡처 결과는 TARGET Windows 설정을 따릅니다.
+**HOST/TARGET v0.3.5와 함께 새 server/relay.py를 운영 서버에 적용해야 자동 재접속을 사용할 수 있습니다.** 기존 포트·TLS·SMTP·기기 키 설정은 유지합니다. 서버 적용은 별도이며 이 빌드 작업에서 운영 서버는 변경하지 않았습니다.
+
+
+### v0.3.6 파일 전송
+
+HOST의 **파일 업로드 / 다운로드** 창에서 서비스형 TARGET의 `%PROGRAMDATA%\PCRemoteControlService\Files` 및 하위 폴더를 탐색할 수 있습니다. 관리 창의 **TARGET 공유 폴더 열기 (관리자)**로 전송할 파일을 준비하거나 수신 파일을 확인하세요. 서비스 설치가 먼저 필요하며 이 폴더는 관리자/SYSTEM 권한을 상속합니다.
+파일당 최대 100GB, 256KB 블록/4개 파이프라인, SHA-256 검증, 진행률/속도/취소 기능을 제공합니다. 업로드 충돌은 번호를 붙여 보존합니다. 정상 세션 단절 시 미완료 임시 파일을 정리하며 자동 이어받기는 하지 않습니다. 재접속 후 다시 전송하세요. 폴더 재귀 전송은 지원하지 않습니다. HOST/TARGET v0.3.6와 새 Relay를 함께 적용해야 파일 버튼이 활성화됩니다.

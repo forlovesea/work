@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using System.Net.Security;
 using System.Net.Sockets;
 using System.Security.Authentication;
@@ -11,10 +11,11 @@ sealed class RelayCertificateException(string message, Exception inner) : IOExce
 
 sealed class Connection : IDisposable
 {
+    public string? ResumeToken { get; private set; }
     readonly TcpClient tcp = new() { NoDelay = true };
     readonly SemaphoreSlim gate = new(1);
     SslStream stream = null!;
-    public async Task Open(string host, int port, object hello, Func<CancellationToken, string?> requestCode, CancellationToken token, bool deviceAuthentication = false)
+    public async Task Open(string host, int port, object hello, Func<CancellationToken, string?> requestCode, CancellationToken token, bool deviceAuthentication = false, bool automaticReconnect = false)
     {
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
@@ -61,12 +62,22 @@ sealed class Connection : IDisposable
         }
         DiagnosticLog.Write("connection-stage", "TLS verified; starting authentication");
         await Send(hello, timeout.Token);
-        var answer = await Read(token);
+        var answer = await Read(automaticReconnect || deviceAuthentication ? timeout.Token : token);
         if (deviceAuthentication)
         {
+            if (answer.TryGetProperty("message", out var registrationError) && registrationError.GetString() == "Target ID already online")
+                throw new IOException("기존 TARGET 연결 정리 대기 중 · 재접속을 시도합니다.");
             if (answer.GetProperty("type").GetString() != "ok")
                 throw new LoginException("TARGET 서비스 기기 인증 실패. Relay의 기기 키 등록과 서버 버전을 확인하세요.");
             DiagnosticLog.Write("connection-stage", "Device authentication completed");
+            return;
+        }
+        if (automaticReconnect)
+        {
+            if (answer.GetProperty("type").GetString() != "ok" ||
+                !answer.TryGetProperty("resume_token", out var resumed) || resumed.ValueKind != JsonValueKind.String)
+                throw new LoginException("자동 재접속 인증 실패 · Relay 업데이트 또는 새 이메일 인증이 필요합니다. 서버 연결을 다시 누르세요.");
+            ResumeToken = resumed.GetString();
             return;
         }
         if (answer.GetProperty("type").GetString() != "email_required")
@@ -80,6 +91,7 @@ sealed class Connection : IDisposable
         answer = await Read(verification.Token);
         if (answer.GetProperty("type").GetString() != "ok")
             throw new LoginException(answer.GetProperty("message").GetString() ?? "이메일 인증 실패");
+        ResumeToken = answer.TryGetProperty("resume_token", out var resume) ? resume.GetString() : null;
         DiagnosticLog.Write("connection-stage", "Authentication completed");
     }
     public async Task Send(object message, CancellationToken token)
@@ -96,6 +108,7 @@ sealed class Connection : IDisposable
             await stream.WriteAsync(header, timeout.Token);
             await stream.WriteAsync(raw, timeout.Token);
         }
+        catch { Dispose(); throw; } // A partial packet must never be followed by a new packet.
         finally { gate.Release(); }
     }
     public async Task<JsonElement> Read(CancellationToken token)

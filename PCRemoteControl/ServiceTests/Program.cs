@@ -1,4 +1,4 @@
-using System.Buffers.Binary;
+﻿using System.Buffers.Binary;
 using System.Text.Json;
 using PCRemoteControl;
 
@@ -7,13 +7,14 @@ static class Program
     public const string ServiceName = "PCRemoteControlTest";
     public static string DataDirectory => Path.Combine(Path.GetTempPath(), "PCRemoteControlTests-unused");
     [STAThread]
-    static void Main()
+    static void Main(string[] args)
     {
-        try { Run().GetAwaiter().GetResult(); }
+        try { Run(args.Contains("--no-ui")).GetAwaiter().GetResult(); }
         catch (Exception ex) { Console.Error.WriteLine(ex); Environment.ExitCode = 1; }
     }
-    static async Task Run()
+    static async Task Run(bool noUi)
     {
+        if (!noUi)
         using (var form = new ServiceManagerForm())
         {
             form.StartPosition = FormStartPosition.Manual;
@@ -25,12 +26,45 @@ static class Program
             form.DrawToBitmap(preview, new Rectangle(Point.Empty, form.Size));
             Directory.CreateDirectory("ServiceTests/obj");
             preview.Save("ServiceTests/obj/manager-preview.png");
-            Check(form.Text.Contains("0.3.1"), "single EXE manager form initializes");
+            Check(form.Text.Contains("0.3.6"), "single EXE manager form initializes");
             form.Close();
         }
+        var recovery = new SessionReconnect();
+        recovery.Begin(3, 1000);
+        Check(!recovery.TryAttempt(5999), "retry waits five seconds before first attempt");
+        Check(recovery.TryAttempt(6000) && recovery.Used == 1, "retry one is admitted");
+        recovery.Begin(3, 10000);
+        Check(recovery.Used == 1 && !recovery.TryAttempt(10000), "repeated failures do not reset retry budget");
+        Check(recovery.TryAttempt(26000) && recovery.TryAttempt(46000), "exactly three retries admitted");
+        Check(!recovery.Exhausted(65999) && recovery.Exhausted(66000) && !recovery.TryAttempt(66000), "final attempt gets response window then exhausts");
+        recovery.Reset(); recovery.Begin(0, 1);
+        Check(recovery.Exhausted(1) && !recovery.TryAttempt(100000), "zero retries means immediate finalization");
+        recovery.Reset(); recovery.Begin(3, 0);
+        Check(recovery.Exhausted(65000), "TARGET peer recovery wait is bounded even without local attempts");
+        Check(CaptureShortcut.KeysFor("screen").SequenceEqual(new[] { 0x2C }), "PrtSc shortcut");
+        Check(CaptureShortcut.KeysFor("window").SequenceEqual(new[] { 0x12, 0x2C }), "Alt+PrtSc shortcut");
+        Check(CaptureShortcut.KeysFor("save").SequenceEqual(new[] { 0x5B, 0x2C }), "Win+PrtSc shortcut");
+        Check(CaptureShortcut.KeysFor("region").SequenceEqual(new[] { 0x5B, 0x10, 0x53 }), "Win+Shift+S shortcut");
+        var events = new List<(int, bool)>();
+        try { CaptureShortcut.Send("window", (key, down) => { events.Add((key, down)); if (key == 0x2C && down) throw new IOException("injected failure"); }); }
+        catch (IOException) { }
+        Check(events.SequenceEqual(new[] { (0x12, true), (0x2C, true), (0x2C, false), (0x12, false) }), "failed shortcut releases modifiers in reverse order");
+        bool invalidShortcut = false;
+        try { CaptureShortcut.Send("arbitrary", (_, _) => throw new Exception("must not inject")); } catch (ArgumentException) { invalidShortcut = true; }
+        Check(invalidShortcut, "unknown shortcut rejected before injecting input");
+        var oldConfig = JsonSerializer.Deserialize<ServiceConfig>("""{"Server":"relay","Port":61000,"Id":"id","Name":"target","ProtectedKey":"test"}""")!;
+        Check(oldConfig.ReconnectAttempts == 3, "existing service settings default to three retries");
+        Check(oldConfig.HideTargetScreen, "existing service settings default to privacy enabled");
+        var visibleConfig = oldConfig with { HideTargetScreen = false };
+        Check(!JsonSerializer.Deserialize<ServiceConfig>(JsonSerializer.Serialize(visibleConfig))!.HideTargetScreen,
+            "explicit privacy opt-out survives settings round trip");
+        Check(ServiceManagement.Command("test.ps1", "Install", "server", 61000, "target").ArgumentList.Last() == "true",
+            "installer defaults to privacy enabled");
+        Check(ServiceManagement.Command("test.ps1", "Install", "server", 61000, "target", false).ArgumentList.Last() == "false",
+            "installer carries explicit privacy opt-out");
         string literalName = "Office 'quoted'; $(not-a-command)";
         var command = ServiceManagement.Command(@"C:\Program Files\Setup\install-service.ps1", "Install", "relay.example.com", 61000, literalName);
-        Check(command.ArgumentList.Last() == literalName && command.ArgumentList.Contains("-File") && !command.ArgumentList.Contains("-Command"),
+        Check(command.ArgumentList.Contains(literalName) && command.ArgumentList.Contains("-File") && !command.ArgumentList.Contains("-Command"),
             "installer passes user input as literal arguments, not script text");
         Check(command.CreateNoWindow && !command.UseShellExecute, "installer runs without a PowerShell window");
         bool badAction = false;
@@ -60,13 +94,4 @@ static class Program
         Check(truncated, "truncated IPC rejected");
     }
     static void Check(bool result, string name) { if (!result) throw new Exception(name); Console.WriteLine("PASS " + name); }
-}
-
-// TargetService is compiled for type checking, never run by this unprivileged test.
-namespace PCRemoteControl
-{
-    sealed record ServiceConfig(string Server, int Port, string Id, string Name, string ProtectedKey)
-    {
-        public static ServiceConfig Load() => throw new NotSupportedException();
-    }
 }

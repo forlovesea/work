@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.ComponentModel;
 using System.Text;
@@ -19,6 +19,46 @@ static class Desktop
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool GetUserObjectInformation(IntPtr handle, int index, StringBuilder name, int bytes, out int required);
     [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint threadId);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll", SetLastError = true)] static extern bool LockWorkStation();
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool WTSQuerySessionInformation(IntPtr server, int session, int infoClass, out IntPtr buffer, out uint bytes);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr buffer);
+    // WTSINFOEXW prefix: Level, 8-byte-aligned union, SessionId, State, Flags.
+    // The full union contains LARGE_INTEGER fields; use native alignment, not a packed prefix.
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    struct SessionInfo
+    {
+        [FieldOffset(0)] public uint Level;
+        [FieldOffset(8)] public uint SessionId;
+        [FieldOffset(12)] public int State;
+        [FieldOffset(16)] public int Flags;
+    }
+    public static bool IsLocked()
+    {
+        int session = System.Diagnostics.Process.GetCurrentProcess().SessionId;
+        if (!WTSQuerySessionInformation(IntPtr.Zero, session, 25, out var buffer, out uint bytes))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "TARGET 잠금 상태 확인 실패");
+        try
+        {
+            if (bytes < Marshal.SizeOf<SessionInfo>()) throw new IOException("Invalid WTS session information.");
+            var info = Marshal.PtrToStructure<SessionInfo>(buffer);
+            if (info.Level != 1 || info.SessionId != session || info.Flags is not (0 or 1))
+                throw new IOException("TARGET 잠금 상태를 확인할 수 없습니다.");
+            return info.Flags == 0;
+        }
+        finally { WTSFreeMemory(buffer); }
+    }
+    public static void Lock()
+    {
+        Release();
+        if (IsLocked()) return;
+        if (!LockWorkStation()) throw new Win32Exception(Marshal.GetLastWin32Error(), "TARGET 잠금 요청 실패");
+        // LockWorkStation is asynchronous. UAC also switches desktops, so verify
+        // the session's actual lock state before removing the privacy cover.
+        long until = Environment.TickCount64 + 3000;
+        while (!IsLocked() && Environment.TickCount64 < until) Thread.Sleep(50);
+        if (!IsLocked()) throw new IOException("TARGET 잠금 확인 시간 초과");
+    }
     static readonly HashSet<int> keys = new();
     static readonly HashSet<string> buttons = new();
     static void Send(Input input)
@@ -38,6 +78,17 @@ static class Desktop
     {
         string? action = m.GetProperty("action").GetString();
         if (action == "release") { Release(); return; }
+        if (action == "capture_shortcut")
+        {
+            Release();
+            CaptureShortcut.Send(m.GetProperty("shortcut").GetString() ?? "", (code, down) =>
+            {
+                if (down) keys.Add(code);
+                Key(code, down);
+                if (!down) keys.Remove(code);
+            });
+            return;
+        }
         if (action == "key")
         {
             int code = m.GetProperty("key").GetInt32();

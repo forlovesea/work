@@ -1,4 +1,4 @@
-using System.Diagnostics;
+﻿using System.Diagnostics;
 using System.IO.Pipes;
 using System.Text.Json;
 
@@ -6,6 +6,8 @@ namespace PCRemoteControl;
 
 sealed class WorkerBroker : IDisposable
 {
+    readonly bool lockOnExit;
+    public WorkerBroker(bool lockOnExit = true) => this.lockOnExit = lockOnExit;
     NamedPipeServerStream? pipe;
     Process? child;
     uint session = uint.MaxValue;
@@ -32,7 +34,9 @@ sealed class WorkerBroker : IDisposable
                     throw new UnauthorizedAccessException("Unexpected desktop worker.");
                 DiagnosticLog.Write("worker", $"Connected console session {session}");
             }
-            await Wire.Write(pipe, command, deadline.Token);
+            var request = JsonSerializer.Deserialize<Dictionary<string, JsonElement>>(JsonSerializer.Serialize(command))!;
+            request["lock_on_exit"] = JsonSerializer.SerializeToElement(lockOnExit);
+            await Wire.Write(pipe, request, deadline.Token);
             return await Wire.Read(pipe, deadline.Token);
         }
         catch { Dispose(); throw; }
@@ -43,7 +47,7 @@ sealed class WorkerBroker : IDisposable
         pipe?.Dispose(); pipe = null;
         if (child != null)
         {
-            try { if (!child.HasExited && !child.WaitForExit(500)) { child.Kill(); child.WaitForExit(1000); } }
+            try { if (!child.HasExited && !child.WaitForExit(5000)) { child.Kill(); child.WaitForExit(1000); } }
             catch (InvalidOperationException) { }
             catch (System.ComponentModel.Win32Exception) { }
             child.Dispose(); child = null;

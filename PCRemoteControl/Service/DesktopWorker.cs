@@ -1,4 +1,4 @@
-using System.ComponentModel;
+﻿using System.ComponentModel;
 using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -60,6 +60,7 @@ static class DesktopWorker
         IntPtr original = GetThreadDesktop(GetCurrentThreadId()), current = IntPtr.Zero;
         string desktopName = "", epoch = Guid.NewGuid().ToString("N");
         string? selected = null;
+        bool sessionActive = false;
         try
         {
             while (true)
@@ -71,6 +72,18 @@ static class DesktopWorker
                 object response;
                 try
                 {
+                    string action = request.GetProperty("action").GetString() ?? "";
+                    if (action == "lock")
+                    {
+                        // Always issue the request from the interactive Default desktop.
+                        if (!SetThreadDesktop(original)) throw new Win32Exception(Marshal.GetLastWin32Error());
+                        Desktop.Lock(); sessionActive = false;
+                        response = new { ok = true };
+                    }
+                    else if (action == "hold") { Desktop.Release(); response = new { ok = true }; }
+                    else
+                    {
+                    sessionActive |= !request.TryGetProperty("lock_on_exit", out var lockOnExit) || lockOnExit.ValueKind != JsonValueKind.False;
                     IntPtr input = OpenInputDesktop(0, false, 0x02000000);
                     if (input == IntPtr.Zero) throw new Win32Exception(Marshal.GetLastWin32Error(), "입력 데스크톱 접근 실패");
                     try
@@ -87,7 +100,6 @@ static class DesktopWorker
                     }
                     finally { if (input != IntPtr.Zero) CloseDesktop(input); }
                     var monitors = Monitors();
-                    string action = request.GetProperty("action").GetString() ?? "";
                     if (action == "select_monitor")
                     {
                         Desktop.Release();
@@ -95,7 +107,7 @@ static class DesktopWorker
                     }
                     var active = MonitorInfo.Resolve(monitors, selected) ?? throw new IOException("활성 모니터가 없습니다.");
                     selected = active.Id;
-                    if (action is "key" or "mouse")
+                    if (action is "key" or "mouse" or "capture_shortcut")
                     {
                         if (InputPolicy.Allows(request, active.Id, epoch))
                         {
@@ -116,6 +128,7 @@ static class DesktopWorker
                             data = frame.Data, width = frame.Width, height = frame.Height, nearly_black = frame.NearlyBlack };
                     }
                     else throw new IOException("Unsupported desktop operation.");
+                    }
                 }
                 catch (Exception ex) when (ex is IOException or Win32Exception or ArgumentException or InvalidOperationException or KeyNotFoundException or ExternalException or FormatException or OverflowException)
                 {
@@ -129,6 +142,11 @@ static class DesktopWorker
         catch (Exception ex) when (ex is IOException or OperationCanceledException) { }
         finally
         {
+            if (sessionActive)
+            {
+                try { SetThreadDesktop(original); Desktop.Lock(); }
+                catch (Exception ex) { DiagnosticLog.Write("lock", "Worker shutdown lock failed: " + ex.Message); }
+            }
             Desktop.Release();
             if (SetThreadDesktop(original) && current != IntPtr.Zero) CloseDesktop(current);
         }

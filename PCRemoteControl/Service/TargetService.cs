@@ -1,42 +1,106 @@
-using System.Text.Json;
+﻿using System.Text.Json;
 
 namespace PCRemoteControl;
 
 sealed class TargetService
 {
+    FileTransferServer? files;
+    string? fileSession;
+    void ResetFiles() { files?.Dispose(); files = null; fileSession = null; }
+    readonly SessionReconnect recovery = new();
+    WorkerBroker worker = null!;
+    bool sessionOpen, paired, ending;
+    int attempts = 3, negotiatedAttempts = 3;
+    long holdAt;
+    void BeginRecovery()
+    {
+        ResetFiles();
+        if (ending) return;
+        paired = false;
+        recovery.Begin(Math.Min(attempts, negotiatedAttempts), Environment.TickCount64);
+        DiagnosticLog.Write("reconnect", $"HOST recovery waiting; limit={recovery.Limit}");
+    }
+    async Task FinishSession()
+    {
+        ResetFiles();
+        ending = true; paired = false; recovery.Reset();
+        if (!sessionOpen) return;
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(10));
+            var result = await worker.Request(new { action = "lock" }, timeout.Token);
+            if (result.TryGetProperty("error", out var error)) throw new IOException(error.GetString());
+            sessionOpen = false;
+            worker.Dispose();
+            DiagnosticLog.Write("session", "TARGET locked; session ended");
+        }
+        catch (Exception ex) { DiagnosticLog.Write("lock", "TARGET lock failed: " + ex.Message); }
+    }
+    async Task HoldSession(CancellationToken token)
+    {
+        if (!sessionOpen || Environment.TickCount64 < holdAt) return;
+        holdAt = Environment.TickCount64 + 5000;
+        try { await worker.Request(new { action = "hold" }, token); }
+        catch (Exception ex) when (!token.IsCancellationRequested) { DiagnosticLog.Write("hold", ex.Message); }
+    }
     public async Task Run(CancellationToken token)
     {
         var config = ServiceConfig.Load();
+        attempts = negotiatedAttempts = config.ReconnectAttempts;
+        using var broker = new WorkerBroker();
+        worker = broker;
         string key = WindowsSession.Unprotect(config.ProtectedKey);
         if (key.Length != 64) throw new IOException("Invalid device key.");
-        while (!token.IsCancellationRequested)
+        try
         {
-            try
+            while (!token.IsCancellationRequested)
             {
-                using var connection = new Connection();
-                await connection.Open(config.Server, config.Port,
-                    new { type = "hello", role = "target", id = config.Id, name = config.Name, media = "relay-jpeg", device_key = key },
-                    _ => null, token, deviceAuthentication: true);
-                DiagnosticLog.Write("service", "TARGET authenticated; awaiting HOST");
-                await Connected(connection, token);
+                if (recovery.Active)
+                {
+                    while (recovery.Active && !recovery.TryAttempt(Environment.TickCount64))
+                    {
+                        if (recovery.Exhausted(Environment.TickCount64)) { await FinishSession(); break; }
+                        await HoldSession(token);
+                        await Task.Delay(100, token);
+                    }
+                    if (recovery.Active) DiagnosticLog.Write("reconnect", $"Relay attempt {recovery.Used}/{recovery.Limit}");
+                }
+                try
+                {
+                    using var connection = new Connection();
+                    await connection.Open(config.Server, config.Port,
+                        new { type = "hello", role = "target", id = config.Id, name = config.Name, media = "relay-jpeg", file_transfer = FileProtocol.Version, device_key = key,
+                            reconnect_attempts = config.ReconnectAttempts }, _ => null, token, deviceAuthentication: true);
+                    DiagnosticLog.Write("service", "TARGET authenticated; awaiting HOST");
+                    await Connected(connection, config, token);
+                }
+                catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
+                catch (RelayCertificateException ex)
+                {
+                    DiagnosticLog.Write("certificate", ex.Message);
+                    await FinishSession();
+                    await Task.Delay(Timeout.Infinite, token);
+                }
+                catch (LoginException ex)
+                {
+                    DiagnosticLog.Write("authentication", ex.Message);
+                    await FinishSession();
+                    await Task.Delay(Timeout.Infinite, token);
+                }
+                catch (Exception ex)
+                {
+                    DiagnosticLog.Write("connection", ex.GetType().Name + ": " + ex.Message);
+                    if (sessionOpen) BeginRecovery();
+                }
+                if (!recovery.Active) await Task.Delay(TimeSpan.FromSeconds(5), token);
             }
-            catch (OperationCanceledException) when (token.IsCancellationRequested) { break; }
-            catch (RelayCertificateException ex)
-            {
-                DiagnosticLog.Write("certificate", ex.Message);
-                // Fail closed until the administrator fixes the certificate and restarts the service.
-                await Task.Delay(Timeout.Infinite, token);
-            }
-            catch (Exception ex) { DiagnosticLog.Write("connection", ex.GetType().Name + ": " + ex.Message); }
-            await Task.Delay(TimeSpan.FromSeconds(15), token);
         }
+        finally { await FinishSession(); }
     }
-    static async Task Connected(Connection connection, CancellationToken token)
+    async Task Connected(Connection connection, ServiceConfig config, CancellationToken token)
     {
-        using var worker = new WorkerBroker();
         using var reads = CancellationTokenSource.CreateLinkedTokenSource(token);
         Task<JsonElement> incoming = connection.Read(reads.Token);
-        bool paired = false;
         string? catalog = null, lastError = null;
         long pingAt = 0, captureAt = 0, sasAt = 0;
         try
@@ -44,13 +108,67 @@ sealed class TargetService
             while (!token.IsCancellationRequested)
             {
                 long now = Environment.TickCount64;
+                if (recovery.Exhausted(now))
+                {
+                    await FinishSession();
+                    await connection.Send(new { type = "disconnect" }, token);
+                }
+                if (!paired)
+                {
+                    if (recovery.Active) await HoldSession(token);
+                    else if (sessionOpen && now >= holdAt) { holdAt = now + 5000; await FinishSession(); }
+                }
                 if (now >= pingAt) { await connection.Send(new { type = "ping" }, token); pingAt = now + 10000; }
                 if (incoming.IsCompleted)
                 {
                     var message = await incoming;
                     string? type = message.GetProperty("type").GetString();
-                    if (type == "paired") { paired = true; catalog = lastError = null; captureAt = 0; DiagnosticLog.Write("session", "HOST paired"); }
-                    else if (type == "ended") { paired = false; worker.Dispose(); catalog = null; DiagnosticLog.Write("session", "HOST disconnected"); }
+                    if (type == "paired")
+                    {
+                        ResetFiles(); ending = false; paired = sessionOpen = true; recovery.Reset();
+                        if (message.TryGetProperty("file_transfer", out var capability) && capability.GetString() == FileProtocol.Version &&
+                            message.TryGetProperty("file_session", out var identity) && Guid.TryParseExact(identity.GetString(), "N", out _))
+                        {
+                            fileSession = identity.GetString();
+                            try { files = new FileTransferServer(config.SharedDirectory); }
+                            catch (Exception ex) { DiagnosticLog.Write("file", ex.Message); }
+                        }
+                        negotiatedAttempts = message.TryGetProperty("reconnect_attempts", out var budget) && budget.TryGetInt32(out int count)
+                            ? Math.Clamp(count, 0, 10) : attempts;
+                        catalog = lastError = null; captureAt = 0; DiagnosticLog.Write("session", "HOST paired");
+                    }
+                    else if (type == "ended")
+                    {
+                        if (sessionOpen && message.TryGetProperty("reason", out var reason) && reason.GetString() == "connection_lost") BeginRecovery();
+                        else await FinishSession();
+                        catalog = null;
+                    }
+                    else if (type == "file" && paired && fileSession != null &&
+                        message.GetProperty("session").GetString() == fileSession && message.GetProperty("side").GetString() == "request")
+                    {
+                        Task<object> operation = files != null ? files.HandleAsync(message) : Task.FromResult<object>(new { type = "file", side = "response", session = fileSession,
+                            id = message.GetProperty("id").GetString(), ok = false, error = "TARGET 공유 폴더를 열 수 없습니다." });
+                        try
+                        {
+                            // Disk flushes can outlast the worker/Relay idle timeout.
+                            // Keep both alive while final file verification is pending.
+                            while (!operation.IsCompleted)
+                            {
+                                await Task.WhenAny(operation, Task.Delay(1000, token));
+                                token.ThrowIfCancellationRequested();
+                                if (Environment.TickCount64 >= pingAt)
+                                { await connection.Send(new { type = "ping" }, token); pingAt = Environment.TickCount64 + 10000; }
+                                if (!operation.IsCompleted) await HoldSession(token);
+                            }
+                            await connection.Send(await operation, token);
+                        }
+                        catch
+                        {
+                            files?.Dispose();
+                            _ = operation.ContinueWith(t => _ = t.Exception, TaskContinuationOptions.OnlyOnFaulted);
+                            throw;
+                        }
+                    }
                     else if (type == "input" && paired)
                     {
                         string? action = message.GetProperty("action").GetString();
@@ -65,7 +183,7 @@ sealed class TargetService
                                     sasAt = now + 3000;
                                 }
                             }
-                            else if (action is "monitors" or "select_monitor" or "release" or "key" or "mouse")
+                            else if (action is "monitors" or "select_monitor" or "release" or "key" or "mouse" or "capture_shortcut")
                             {
                                 var result = await worker.Request(message, token);
                                 if (result.TryGetProperty("error", out var error)) throw new IOException(error.GetString());
@@ -95,7 +213,7 @@ sealed class TargetService
                         await connection.Send(new { type = "frame", data = result.GetProperty("data"), width = result.GetProperty("width"),
                             height = result.GetProperty("height"), nearly_black = result.GetProperty("nearly_black"),
                             monitor = result.GetProperty("selected_monitor"), desktop_epoch = result.GetProperty("desktop_epoch") }, token);
-                        lastError = null; captureAt = Environment.TickCount64 + 150;
+                        lastError = null; captureAt = Environment.TickCount64 + (files?.IsBusy == true ? 500 : 150);
                     }
                     catch (Exception ex) when (!token.IsCancellationRequested)
                     {
@@ -110,7 +228,7 @@ sealed class TargetService
         }
         finally
         {
-            reads.Cancel();
+            ResetFiles(); reads.Cancel();
             try { await incoming; } catch (Exception) { }
         }
     }

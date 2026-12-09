@@ -11,6 +11,15 @@ public class Regression {
     static int checks;
     static void check(boolean ok,String message){checks++;if(!ok)throw new AssertionError(message);}
     static void equal(double actual,double expected,String name){check(Math.abs(actual-expected)<.001,name+": "+actual+" != "+expected);}
+    static final class RecordingPainter implements ReportImages.Painter {
+        static final class Text {final String value;final float x,y;Text(String value,float x,float y){this.value=value;this.x=x;this.y=y;}}
+        final List<Text> texts=new ArrayList<>();
+        public void begin(int w,int h){}
+        public void rect(float x,float y,float w,float h,int color){}
+        public void line(float x,float y,float xx,float yy,int color,float width){}
+        public void text(String value,float x,float y,float size,int color,boolean bold){texts.add(new Text(value,x,y));}
+        public byte[] png(){return new byte[0];}
+    }
     static LogAnalyzer.Data synthetic(String kind,String data)throws Exception{
         LogAnalyzer.Data d=new LogAnalyzer.Data();d.kind=kind;LogAnalyzer.parse(new StringReader("Equipment,Equipment ID,Performance Data,Statistical Period,Statistical Start Time,Value,Unit,\n"+data),d);return d;
     }
@@ -34,7 +43,19 @@ public class Regression {
         check(LogAnalyzer.csv("\"a,b\", \"\t3.4\",\"a\"\"b\"").equals(Arrays.asList("a,b","3.4","a\"b")),"CSV quotes and tabs");
         LogAnalyzer.Unit noDischarge=new LogAnalyzer.Unit("무방전");noDischarge.minute=synthetic("minute",row("Current","08:00:00","0","A")+row("SOC","08:00:00","100","%"));
         LogAnalyzer.Result nr=LogAnalyzer.analyze(noDischarge);check(nr.episodes.isEmpty(),"0A no discharge");check(nr.firstRecovery==null,"initial 100 is not recovery");check(!nr.corroborated,"no unsupported outage claim");
+        check(LogAnalyzer.summary(nr).contains("음(-)의 방전 전류가 관측되지 않아")&&!LogAnalyzer.summary(nr).contains("0회"),"no-discharge summary does not imply zero-cycle performance");
         check(ReportImages.currentEvidence(nr).charging.isEmpty(),"no discharge creates no charging transition");
+        RecordingPainter chartLayout=new RecordingPainter();new ReportImages(chartLayout).chart(nr);
+        RecordingPainter.Text loadTitle=null,timeAxis=null,firstTime=null;int timeTicks=0;
+        for(RecordingPainter.Text text:chartLayout.texts){if(text.value.equals("DC 부하 전력 (W)"))loadTitle=text;if(text.value.equals("시간"))timeAxis=text;if(text.value.matches("[0-9]{2}:[0-9]{2}")){if(firstTime==null)firstTime=text;timeTicks++;}}
+        check(loadTitle!=null&&firstTime!=null&&timeAxis!=null&&firstTime.y>loadTitle.y+200&&timeAxis.y>firstTime.y,"chart time labels are separated from the load panel");
+        check(timeTicks==7,"shared time axis is rendered once");
+        check(chartLayout.texts.stream().anyMatch(text->text.value.equals("0.00"))&&chartLayout.texts.stream().noneMatch(text->text.value.equals("-0.00")),"zero-current axis avoids repeated rounded zero labels");
+        List<String> emptyLoadAxis=new ArrayList<>();for(RecordingPainter.Text text:chartLayout.texts)if(text.x==8&&text.y>680&&text.y<920)emptyLoadAxis.add(text.value);
+        check(emptyLoadAxis.equals(Arrays.asList("0.0","0.3","0.5","0.8","1.0")),"empty load axis remains nonnegative and readable");
+        check(chartLayout.texts.get(0).value.contains("전류 · SOC · 부하 전력")&&!chartLayout.texts.get(0).value.contains("재충전"),"idle chart title reflects observed data");
+        RecordingPainter missingChart=new RecordingPainter();new ReportImages(missingChart).chart(LogAnalyzer.analyze(new LogAnalyzer.Unit("미제공")));
+        check(missingChart.texts.stream().noneMatch(text->text.value.contains("확인 불가"))&&missingChart.texts.stream().anyMatch(text->text.value.contains("전류 실측 없음")&&text.value.contains("SOC 실측 없음")),"missing measurements use direct chart labels");
         LogAnalyzer.Unit partial=new LogAnalyzer.Unit("미회복");partial.minute=synthetic("minute",row("Current","08:00:00","-10","A")+row("SOC","08:00:00","90","%")+row("Current","08:05:00","5","A")+row("SOC","08:05:00","95","%"));
         check(LogAnalyzer.analyze(partial).firstRecovery==null,"no false recovery");
         check(ReportImages.currentEvidence(LogAnalyzer.analyze(partial)).charging.size()==1,"single positive sample is not duplicated");
@@ -61,6 +82,20 @@ public class Regression {
         for(boolean charge:new boolean[]{true,false}){File out=new File(qa,charge?DocxReports.CHARGE_NAME:DocxReports.OUTAGE_NAME);writer.generate(new FileInputStream(new File(root,"app/src/main/assets/"+(charge?"charge":"outage")+".docx")),charge,Arrays.asList(s),out);verify(out,charge,1);}
         LogAnalyzer.Site second=new LogAnalyzer.Site("추가 설치장소 & <시험>");second.units.add(noDischarge);second.units.add(partial);second.units.add(twice);
         for(boolean charge:new boolean[]{true,false}){File out=new File(qa,charge?"multi-charge.docx":"multi-outage.docx");writer.generate(new FileInputStream(new File(root,"app/src/main/assets/"+(charge?"charge":"outage")+".docx")),charge,Arrays.asList(s,second),out);verify(out,charge,4);}
+        LogAnalyzer.Site five=new LogAnalyzer.Site("다섯 호기");five.units.clear();
+        for(int i=2;i<=6;i++){LogAnalyzer.Unit idle=new LogAnalyzer.Unit(i+"호");idle.minute=noDischarge.minute;five.units.add(idle);}
+        File fiveReport=new File(qa,"five-units.docx");writer.generate(new FileInputStream(new File(root,"app/src/main/assets/charge.docx")),true,Arrays.asList(five),fiveReport);
+        Document fiveDocument=DocxReports.parse(DocxReports.readZip(new FileInputStream(fiveReport)).get("word/document.xml"));
+        NodeList resultTables=fiveDocument.getElementsByTagNameNS(DocxReports.W,"tbl");
+        check(resultTables.getLength()==3,"five systems are laid out in two-system table groups");
+        Element lastTable=(Element)resultTables.item(2);List<Element> lastRows=DocxReports.direct(lastTable,"tr");
+        check(lastRows.size()==8,"last system result table keeps the expected rows");
+        for(Element row:lastRows)check(DocxReports.direct(row,"tc").size()==3,"single-system group retains both system columns");
+        List<Element> firstRowCells=DocxReports.direct(lastRows.get(0),"tc");
+        check(firstRowCells.get(1).getTextContent().equals("6호 시스템")&&firstRowCells.get(2).getTextContent().isEmpty(),"sixth system is not merged and unused column stays blank");
+        check(fiveDocument.getElementsByTagNameNS(DocxReports.W,"cantSplit").getLength()==24,"result table rows do not split across pages");
+        String fiveText=fiveDocument.getDocumentElement().getTextContent();
+        check(fiveText.contains("방전 구간이 없어")&&!fiveText.contains("확인 불가 W")&&!fiveText.contains("재충전 전류 0회"),"idle report uses contextual wording instead of unavailable values");
         Files.write(new File(root,"qa/test-results.txt").toPath(),("PASS "+checks+" checks\n"+"Sample: -102.3 A / +106.0 A / SOC 90~100% / 4730~5020 W / recovery 2026-09-29 10:05:00\n").getBytes(StandardCharsets.UTF_8));
         System.out.println("PASS "+checks+" checks; reports: "+qa.getAbsolutePath());
     }

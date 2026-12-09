@@ -2,6 +2,7 @@ package kr.co.batteryreport;
 
 import javax.swing.*;
 import javax.swing.border.*;
+import javax.swing.event.ListSelectionEvent;
 import javax.swing.filechooser.FileNameExtensionFilter;
 import javax.swing.table.*;
 import java.awt.*;
@@ -50,6 +51,8 @@ public final class DesktopApp extends JFrame {
         progress.setVisible(false);progress.setPreferredSize(new Dimension(600,7));progress.setMaximumSize(new Dimension(Integer.MAX_VALUE,7));bottom.add(progress);
         message.setEditable(false);message.setOpaque(false);message.setLineWrap(true);message.setWrapStyleWord(true);message.setForeground(MUTED);message.setBorder(new EmptyBorder(7,5,0,5));JScrollPane messages=new JScrollPane(message);messages.setBorder(null);messages.setOpaque(false);messages.getViewport().setOpaque(false);messages.setPreferredSize(new Dimension(800,66));bottom.add(messages);root.add(bottom,BorderLayout.SOUTH);
         siteBox.addActionListener(e->{if(!binding)refreshUnits();});
+        unitBox.addActionListener(e->{if(!binding)syncTableSelection();});
+        table.getSelectionModel().addListSelectionListener(e->{if(!e.getValueIsAdjusting())syncUnitSelection(e);});
         setMessage("설치장소를 추가하고 ZIP 로그를 선택해 주세요. 보고서 생성 시 저장 폴더를 선택합니다.");refresh();
     }
     private static JLabel label(String s,int size,Color color,boolean bold){JLabel l=new JLabel(s);l.setFont(new Font("Malgun Gothic",bold?Font.BOLD:Font.PLAIN,size));l.setForeground(color);l.setBorder(new EmptyBorder(3,0,5,0));return l;}
@@ -57,11 +60,36 @@ public final class DesktopApp extends JFrame {
     private static JPanel row(){JPanel p=new JPanel(new FlowLayout(FlowLayout.LEFT,8,5));p.setOpaque(false);p.setAlignmentX(Component.LEFT_ALIGNMENT);return p;}
     private JButton button(String text,boolean primary,Runnable run){JButton b=new JButton(text);b.setFocusPainted(false);b.setFont(new Font("Malgun Gothic",Font.BOLD,13));b.setForeground(primary?Color.WHITE:TEAL);b.setBackground(primary?TEAL:new Color(231,243,244));b.setOpaque(true);b.setBorder(new CompoundBorder(BorderFactory.createLineBorder(primary?TEAL:new Color(212,231,233)),new EmptyBorder(8,13,8,13)));b.addActionListener(e->{if(!busy)run.run();});buttons.add(b);return b;}
     private DesktopModel.Site site(){return (DesktopModel.Site)siteBox.getSelectedItem();}
-    private void refresh(){DesktopModel.Site selected=site();binding=true;siteBox.removeAllItems();for(DesktopModel.Site s:model.sites)siteBox.addItem(s);if(selected!=null&&model.sites.contains(selected))siteBox.setSelectedItem(selected);binding=false;refreshUnits();tableModel.setRowCount(0);
+    private void refresh(){
+        DesktopModel.Site selected=site();binding=true;siteBox.removeAllItems();for(DesktopModel.Site s:model.sites)siteBox.addItem(s);if(selected!=null&&model.sites.contains(selected))siteBox.setSelectedItem(selected);binding=false;refreshUnits();tableModel.setRowCount(0);
         int n=0;for(DesktopModel.Site s:model.sites){n++;for(int i=0;i<s.units.size();i++){DesktopModel.Unit u=s.units.get(i);if(!u.populated())tableModel.addRow(new Object[]{n,s.name,(i+1)+"호","—","아직 등록된 로그가 없습니다.","—","대기"});else for(DesktopModel.Input input:new DesktopModel.Input[]{u.minute,u.uncertain})if(input!=null)tableModel.addRow(new Object[]{n,s.name,(i+1)+"호",input.kind,input.name,DesktopModel.size(input.size),"등록 완료"});}}
-        counts.setText(model.sites.size()+"개 장소  ·  "+model.unitCount()+"식  ·  "+model.fileCount()+"개 파일");counts.setForeground(TEAL);enabled();
+        counts.setText(model.sites.size()+"개 장소  ·  "+model.unitCount()+"식  ·  "+model.fileCount()+"개 파일");counts.setForeground(TEAL);syncTableSelection();enabled();
     }
-    private void refreshUnits(){int selected=unitBox.getSelectedIndex();unitBox.removeAllItems();if(site()!=null)for(int i=0;i<site().units.size();i++){DesktopModel.Unit u=site().units.get(i);unitBox.addItem((i+1)+"호 축전지 · "+(u.minute!=null&&u.uncertain!=null?"2개 등록":u.populated()?"1개 등록":"대기"));}if(unitBox.getItemCount()>0)unitBox.setSelectedIndex(Math.max(0,Math.min(selected,unitBox.getItemCount()-1)));enabled();}
+    private void refreshUnits(){
+        int selected=unitBox.getSelectedIndex();boolean wasBinding=binding;binding=true;
+        unitBox.removeAllItems();if(site()!=null)for(int i=0;i<site().units.size();i++){DesktopModel.Unit u=site().units.get(i);unitBox.addItem((i+1)+"호 축전지 · "+(u.minute!=null&&u.uncertain!=null?"2개 등록":u.populated()?"1개 등록":"대기"));}
+        if(unitBox.getItemCount()>0)unitBox.setSelectedIndex(Math.max(0,Math.min(selected,unitBox.getItemCount()-1)));
+        binding=wasBinding;enabled();if(!binding)syncTableSelection();
+    }
+    private void syncTableSelection(){
+        DesktopModel.Site selected=site();int unit=unitBox.getSelectedIndex();if(selected==null||unit<0){table.clearSelection();return;}
+        String unitName=(unit+1)+"호";
+        for(int modelRow=0;modelRow<tableModel.getRowCount();modelRow++){
+            if(selected.name.equals(tableModel.getValueAt(modelRow,1))&&unitName.equals(tableModel.getValueAt(modelRow,2))){
+                int viewRow=table.convertRowIndexToView(modelRow);if(viewRow>=0){boolean wasBinding=binding;binding=true;table.setRowSelectionInterval(viewRow,viewRow);table.scrollRectToVisible(table.getCellRect(viewRow,0,true));binding=wasBinding;}return;
+            }
+        }
+        table.clearSelection();
+    }
+    private void syncUnitSelection(ListSelectionEvent event){
+        if(binding||table.getSelectedRow()<0)return;
+        int modelRow=table.convertRowIndexToModel(table.getSelectedRow());Object siteName=tableModel.getValueAt(modelRow,1),unitName=tableModel.getValueAt(modelRow,2);
+        DesktopModel.Site selected=null;for(DesktopModel.Site candidate:model.sites)if(candidate.name.equals(siteName)){selected=candidate;break;}
+        if(selected==null||unitName==null)return;
+        int unit;try{unit=Integer.parseInt(unitName.toString().replace("호",""))-1;}catch(NumberFormatException e){return;}
+        if(unit<0||unit>=selected.units.size())return;
+        binding=true;siteBox.setSelectedItem(selected);refreshUnits();unitBox.setSelectedIndex(unit);binding=false;
+    }
     private void enabled(){for(JButton b:buttons)b.setEnabled(!busy);siteBox.setEnabled(!busy);unitBox.setEnabled(!busy&&site()!=null);if(upload!=null)upload.setEnabled(!busy&&site()!=null);if(generate!=null)generate.setEnabled(!busy&&model.fileCount()>0);boolean output=model.lastOutput!=null;if(openFolder!=null){openFolder.setEnabled(!busy&&output);openCharge.setEnabled(!busy&&output);openOutage.setEnabled(!busy&&output);}lastReport.setText(output?(model.changed?"로그 변경됨 · 보고서 생성을 다시 눌러 주세요. 최근 보고서: ":"최근 보고서: ")+model.lastOutput.getName():"두 보고서는 새 폴더에 저장됩니다. 이전 보고서는 덮어쓰지 않습니다.");}
     private void setMessage(String text){message.setText(text);message.setCaretPosition(0);}
     private void fail(Throwable e){setMessage("오류: "+(e.getMessage()==null?e.toString():e.getMessage()));JOptionPane.showMessageDialog(this,message.getText(),"작업 확인",JOptionPane.WARNING_MESSAGE);}
@@ -91,7 +119,16 @@ public final class DesktopApp extends JFrame {
     private static void installFonts(){Font f=new Font("Malgun Gothic",Font.PLAIN,13);Enumeration<Object> keys=UIManager.getDefaults().keys();while(keys.hasMoreElements()){Object key=keys.nextElement();if(UIManager.get(key) instanceof javax.swing.plaf.FontUIResource)UIManager.put(key,new javax.swing.plaf.FontUIResource(f));}}
     private static void renderForTest(File project)throws Exception{
         UIManager.setLookAndFeel(UIManager.getCrossPlatformLookAndFeelClassName());installFonts();DesktopModel model=new DesktopModel(new File(project,"qa/windows-ui-session"));model.load();if(model.sites.isEmpty()){DesktopModel.Site s=model.addSite("용인외사");model.importFiles(s,0,new File[]{new File(project,"references/perfmg_minute.zip"),new File(project,"references/perfmg_uncertain.zip")});}
-        SwingUtilities.invokeAndWait(()->{try{DesktopApp app=new DesktopApp(model);Container content=app.getContentPane();content.setSize(1100,820);layoutTree(content);BufferedImage image=new BufferedImage(1100,820,BufferedImage.TYPE_INT_RGB);Graphics2D g=image.createGraphics();content.printAll(g);g.dispose();if((image.getRGB(30,30)&0xffffff)==0)throw new IOException("UI render is blank");ImageIO.write(image,"png",new File(project,"qa/windows-ui.png"));app.dispose();}catch(Exception e){throw new RuntimeException(e);}});
+        if(model.sites.get(0).units.size()<2){model.sites.get(0).units.add(new DesktopModel.Unit());model.save();}
+        SwingUtilities.invokeAndWait(()->{try{
+            DesktopApp app=new DesktopApp(model);
+            app.unitBox.setSelectedIndex(1);int selectedRow=app.table.getSelectedRow();int selectedModelRow=selectedRow<0?-1:app.table.convertRowIndexToModel(selectedRow);
+            if(selectedModelRow<0||!"2호".equals(app.tableModel.getValueAt(selectedModelRow,2)))throw new IOException("unit selection did not select its upload row");
+            int firstUnit=-1;for(int row=0;row<app.tableModel.getRowCount();row++)if("1호".equals(app.tableModel.getValueAt(row,2))){firstUnit=app.table.convertRowIndexToView(row);break;}
+            if(firstUnit<0)throw new IOException("first unit upload row is missing");app.table.setRowSelectionInterval(firstUnit,firstUnit);
+            if(app.unitBox.getSelectedIndex()!=0)throw new IOException("upload row selection did not select its unit");
+            app.unitBox.setSelectedIndex(0);Container content=app.getContentPane();content.setSize(1100,820);layoutTree(content);BufferedImage image=new BufferedImage(1100,820,BufferedImage.TYPE_INT_RGB);Graphics2D g=image.createGraphics();content.printAll(g);g.dispose();if((image.getRGB(30,30)&0xffffff)==0)throw new IOException("UI render is blank");ImageIO.write(image,"png",new File(project,"qa/windows-ui.png"));app.dispose();
+        }catch(Exception e){throw new RuntimeException(e);}});
     }
     private static void layoutTree(Container c){c.doLayout();for(Component child:c.getComponents())if(child instanceof Container)layoutTree((Container)child);}
 }

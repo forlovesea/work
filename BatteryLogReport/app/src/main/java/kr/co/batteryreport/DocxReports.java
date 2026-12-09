@@ -50,17 +50,17 @@ public final class DocxReports {
         keep(5);
         String[] labels={"항목","최대 방전 전류","최대 충전 전류","최저 SOC","최고 SOC","SOC 100% 회복 시각","방전 중 최소 DC 부하","방전 중 최대 DC 부하"};
         List<String[]> values=new ArrayList<>();
-        for(Result r:rr)values.add(new String[]{r.unit.label+" 시스템",r.minCurrent<0?number(r.minCurrent,1)+" A":"확인 안 됨",r.maxCurrent>0?"+"+number(r.maxCurrent,1)+" A":"확인 안 됨",number(r.minSoc,0)+"%",number(r.maxSoc,0)+"%",time(r.firstRecovery),number(r.minLoad,0)+" W",number(r.maxLoad,0)+" W"});
+        for(Result r:rr)values.add(new String[]{r.unit.label+" 시스템",dischargeCurrent(r),chargeCurrent(r),socValue(r.minSoc),socValue(r.maxSoc),recoveryTime(r),loadValue(r,r.minLoad),loadValue(r,r.maxLoad)});
         tables(6,labels,values);
         keep(7);p(8,"자료: 설치장소별 등록 원본 ZIP > perfmg_minute.csv (호기별 원본 파일명은 운전 이력에 표시)");
-        for(Result r:rr){p(17,site.name+" "+r.unit.label+" / 방전 실측 시점의 DC 부하");picture(9,images.evidence(r,"load"),5486400);}
+        for(Result r:rr){p(17,site.name+" "+r.unit.label+" / "+(r.episodes.isEmpty()?"방전 실측 없음":"방전 실측 시점의 DC 부하"));picture(9,images.evidence(r,"load"),5486400);}
         keep(10);
         p(11,"분석 범위는 "+range(rr)+"이며, 호기별 유효 원본 기록 전체에서 계측 최솟값·최댓값을 산출하였음. 날짜가 다른 기록을 같은 시각으로 합치지 않았음.");
         p(12,"그래프는 실측 전류·SOC·DC 부하를 표시함. 선은 인접 실측점을 연결하며 10분 초과 기록 공백은 연결하지 않음. 상태 변경 기록은 별도 시각으로 취급함.");
         int i=1;for(Result r:rr){
             pageBreak();p(13,"4-"+(i++)+". "+site.name+" "+r.unit.label+" 시스템 운전 이력");
-            p(14,"분석 범위: "+r.range()+". 방전 전류 최저 "+(r.minCurrent<0?number(r.minCurrent,1)+" A":"확인 안 됨")+", 충전 전류 최고 "+(r.maxCurrent>0?"+"+number(r.maxCurrent,1)+" A":"확인 안 됨")+"로 기록되었음.");
-            p(15,"SOC는 최저 "+number(r.minSoc,0)+"% ("+time(r.minSocAt)+"), 최고 "+number(r.maxSoc,0)+"%임. 첫 방전 구간 이후 SOC 100% 회복: "+time(r.firstRecovery)+". 방전 시점에 직접 기록된 DC 부하는 "+number(r.minLoad,0)+" ~ "+number(r.maxLoad,0)+" W임.");
+            p(14,"분석 범위: "+r.range()+". "+currentSummary(r));
+            p(15,socSummary(r)+". 방전 후 SOC 100% 회복: "+recoveryTime(r)+". "+loadSummary(r));
             picture(16,images.chart(r),5486400);keep(17);p(18,r.unit.minuteName+" > perfmg_minute.csv");keep(19);
             p(14,summary(r));
             for(Episode e:r.episodes)p(15,"방전 실측 구간: "+time(e.start)+" ~ "+time(e.last)+" / 이후 충전: "+time(e.charge)+" / SOC 100% 회복: "+time(e.recovered));
@@ -75,19 +75,19 @@ public final class DocxReports {
         p(8,"다만 AC 입력 정전 발생 및 정확한 복전 시각은 직접 확인된 사실이 아니라 추정임.");keep(9);
         p(10,"방전 이후 Power Supply Source가 Battery에서 Unknown으로 변경된 경우에도 Unknown만으로 AC 복전을 확정할 수 없음. 양(+)의 충전 전류 및 SOC 회복을 함께 확인해야 함.");
         keep(11);String[] labels={"항목","방전 상태 시작","Power Supply Source: Battery","Power Supply Source: Unknown"};List<String[]> values=new ArrayList<>();
-        for(Result r:rr)values.add(new String[]{r.unit.label+" 시스템",time(r.dischargeStatus),time(r.batterySource),time(r.unknownAfter)});tables(12,labels,values);
+        for(Result r:rr)values.add(new String[]{r.unit.label+" 시스템",eventTime(r,r.dischargeStatus),eventTime(r,r.batterySource),eventTime(r,r.unknownAfter)});tables(12,labels,values);
         p(13,"2-2. 로그 해석");p(14,"정상 운전 추정 (해석 기준)");keep(15);keep(16);keep(17);p(18,"Power Supply Source = Battery / Battery Status = Discharge");keep(19);keep(20);keep(21);
         for(Result r:rr){keep(22);p(23,site.name+" "+r.unit.label+": "+r.unit.uncertainName+" > perfmg_uncertain.csv");picture(24,images.evidence(r,"states"),6400800);}
         keep(26);p(27,"perfmg_minute.csv의 Lithium Battery Group / Current, SOC를 상태 전환 구간과 대조함.");
         for(Result r:rr){keep(28);p(29,site.name+" "+r.unit.label+": "+r.unit.minuteName+" > perfmg_minute.csv");picture(30,images.evidence(r,"current"),6400800);p(27,r.unit.label+": "+ReportImages.currentExplanation(r));}
         keep(33);
         for(Result r:rr){
-            p(34,r.unit.label+": Battery 공급 전환 "+time(r.batterySource)+", 방전 상태 전환 "+time(r.dischargeStatus)+", 이후 Unknown 전환 "+time(r.unknownAfter)+".");
-            p(35,"첫 방전 실측 시각 "+time(r.firstNegative)+", 이후 양(+) 전류 "+time(r.firstPositiveAfter)+", SOC 100% 회복 "+time(r.firstRecovery)+". "+(r.corroborated?"방전 및 배터리 공급의 교차 근거가 확인됨.":"상태와 계측 기록의 교차 확인 근거가 충분하지 않음."));
+            p(34,r.unit.label+": Battery 공급 전환 "+eventTime(r,r.batterySource)+", 방전 상태 전환 "+eventTime(r,r.dischargeStatus)+", 이후 Unknown 전환 "+eventTime(r,r.unknownAfter)+".");
+            p(35,r.episodes.isEmpty()?"방전 실측이 없어 방전 이후 양(+) 전류 및 SOC 회복 시각은 해당 없음. "+summary(r):"첫 방전 실측 시각 "+time(r.firstNegative)+", 이후 양(+) 전류 "+time(r.firstPositiveAfter)+", SOC 100% 회복 "+time(r.firstRecovery)+". "+(r.corroborated?"방전 및 배터리 공급의 교차 근거가 확인됨.":"상태와 계측 기록의 교차 확인 근거가 충분하지 않음."));
             for(String warning:r.warnings)p(36,r.unit.label+": "+warning);
         }
         p(37,"전원 공급원 변경과 전류·SOC 변화를 종합하여 AC 정전 및 복전 가능성을 간접적으로 검토할 수 있음. 방전 원인은 AC 정전 외에도 존재하므로 AC 입력 또는 정류기 측 기록과 대조가 필요함.");keep(38);keep(40);keep(41);
-        for(Result r:rr)p(42,r.unit.label+": Battery 전환 직전 Unknown 기록 "+time(r.unknownBefore)+", 방전 이후 Unknown 기록 "+time(r.unknownAfter)+".");
+        for(Result r:rr)p(42,r.unit.label+": Battery 전환 직전 Unknown 기록 "+eventTime(r,r.unknownBefore)+", 방전 이후 Unknown 기록 "+eventTime(r,r.unknownAfter)+".");
         p(43,"Unknown은 상태값의 문자 그대로 ‘미확인’이므로 AC 정상 공급 또는 복전을 의미하는 코드로 확정할 수 없음.");
         keep(45);p(46,"이번 분석 입력은 perfmg_minute / perfmg_uncertain 성능 로그임. historyalarm.csv와 alarmg_active.csv는 분석 입력에 포함되지 않아 알람 발생 유무를 판정하지 않았음.");p(48,"별도 AC 입력 이벤트·정류기 알람을 확인하려면 해당 항목을 수집한 장비 로그가 필요함.");
         keep(49);p(50,"“제공된 LFP 성능 로그의 Power Supply Source, Battery Status와 전류·SOC를 상호 대조하여 축전지 방전 운전 여부를 검토하였음. 호기별 확인 시각과 미확인 항목은 위 표와 같음. Unknown 값은 AC 정상 또는 복전의 직접 증거가 아니므로 AC 정전의 원인·정확한 발생 및 복구 시각은 AC 입력·정류기 측 로그와 교차 확인이 필요함.”");
@@ -99,18 +99,38 @@ public final class DocxReports {
         for(int start=0;start<values.size();start+=2){
             Element tbl=(Element)doc.importNode(original.get(template),true);List<Element> rows=direct(tbl,"tr");
             while(rows.size()>labels.length){tbl.removeChild(rows.remove(rows.size()-1));}
-            int cols=Math.min(2,values.size()-start);
+            int cols=2;
             for(int r=0;r<rows.size();r++){
                 List<Element> cells=direct(rows.get(r),"tc");text(cells.get(0),labels[r]);
-                for(int c=1;c<=cols;c++)text(cells.get(c),values.get(start+c-1)[r]);
-                for(int c=cells.size()-1;c>cols;c--)rows.get(r).removeChild(cells.get(c));
+                for(int c=1;c<=cols;c++)text(cells.get(c),start+c-1<values.size()?values.get(start+c-1)[r]:"");
                 for(Element cell:direct(rows.get(r),"tc")){NodeList widths=cell.getElementsByTagNameNS(W,"tcW");if(widths.getLength()>0)((Element)widths.item(0)).setAttributeNS(W,"w:w",Integer.toString((template==6?8640:10080)/(cols+1)));}
-                if(r==0){Element pr=firstOrCreate(rows.get(r),"trPr");Element repeat=doc.createElementNS(W,"w:tblHeader");pr.appendChild(repeat);}
+                Element pr=firstOrCreate(rows.get(r),"trPr");pr.appendChild(doc.createElementNS(W,"w:cantSplit"));
+                if(r==0)pr.appendChild(doc.createElementNS(W,"w:tblHeader"));
             }
             List<Element> grids=direct(tbl,"tblGrid");if(!grids.isEmpty()){Element grid=grids.get(0);while(grid.hasChildNodes())grid.removeChild(grid.getFirstChild());for(int c=0;c<=cols;c++){Element g=doc.createElementNS(W,"w:gridCol");g.setAttributeNS(W,"w:w",Integer.toString((template==6?8640:10080)/(cols+1)));grid.appendChild(g);}}
             body.appendChild(tbl);
         }
     }
+    private String dischargeCurrent(Result r){return Double.isNaN(r.minCurrent)?"유효 전류 기록 없음":r.minCurrent<0?number(r.minCurrent,1)+" A":"음(-)의 방전 전류 없음";}
+    private String chargeCurrent(Result r){return Double.isNaN(r.maxCurrent)?"유효 전류 기록 없음":r.maxCurrent>0?"+"+number(r.maxCurrent,1)+" A":"양(+)의 충전 전류 없음";}
+    private String currentSummary(Result r){
+        if(Double.isNaN(r.minCurrent))return "유효 전류 기록이 없어 방전·충전 전류를 산출하지 못했음.";
+        if(r.episodes.isEmpty())return "음(-)의 방전 전류는 관측되지 않았으며, "+(r.maxCurrent>0?"양(+)의 전류는 최고 "+number(r.maxCurrent,1)+" A로 기록되었음.":"양(+)의 충전 전류도 관측되지 않았음.");
+        return "방전 전류 최저 "+dischargeCurrent(r)+", 충전 전류 최고 "+chargeCurrent(r)+"로 기록되었음.";
+    }
+    private String socValue(double value){return Double.isNaN(value)?"유효 기록 없음":number(value,0)+"%";}
+    private String socSummary(Result r){
+        if(Double.isNaN(r.minSoc)||Double.isNaN(r.maxSoc))return "유효 SOC 기록 없음";
+        return "SOC 최저 "+number(r.minSoc,0)+"% ("+time(r.minSocAt)+"), 최고 "+number(r.maxSoc,0)+"%";
+    }
+    private String recoveryTime(Result r){return r.episodes.isEmpty()?"해당 없음(방전 구간 없음)":r.firstRecovery==null?"관측되지 않음":time(r.firstRecovery);}
+    private String loadValue(Result r,double value){return r.episodes.isEmpty()?"방전 구간 없음":Double.isNaN(value)?"실측 없음":number(value,0)+" W";}
+    private String loadSummary(Result r){
+        if(r.episodes.isEmpty())return "방전 구간이 없어 방전 시점의 DC 부하 통계를 산출하지 않았음.";
+        if(Double.isNaN(r.minLoad)||Double.isNaN(r.maxLoad))return "방전 시점의 DC 부하 실측값이 없음.";
+        return "방전 시점에 직접 기록된 DC 부하는 "+number(r.minLoad,0)+" ~ "+number(r.maxLoad,0)+" W임.";
+    }
+    private String eventTime(Result r,LocalDateTime time){return r.episodes.isEmpty()?"해당 없음(방전 미확인)":LogAnalyzer.time(time);}
     private void keep(int index){body.appendChild(doc.importNode(original.get(index),true));}
     private void p(int index,String s){Element e=(Element)doc.importNode(original.get(index),true);text(e,s);body.appendChild(e);}
     private void text(Element e,String s){

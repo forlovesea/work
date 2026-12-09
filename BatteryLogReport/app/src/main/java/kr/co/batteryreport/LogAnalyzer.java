@@ -173,7 +173,10 @@ public final class LogAnalyzer {
     public static String number(double n,int decimals){return Double.isNaN(n)?"확인 불가":String.format(Locale.KOREA,"%,."+decimals+"f",n);}
     public static String time(LocalDateTime t){return t==null?"확인 안 됨":t.format(TIME);}
     public static String summary(Result r){
-        if(r.episodes.isEmpty())return "제공된 유효 전류 기록에서 음(-)의 방전 전류가 확인되지 않았음. 방전·재충전 기능 정상 여부를 판정할 근거가 부족함.";
+        if(r.episodes.isEmpty()){
+            if(r.unit.currents().isEmpty())return "유효 전류 기록이 없어 방전 여부를 확인할 수 없었음. 방전 후 재충전 및 SOC 회복 여부도 평가할 수 없으며, 정상 동작을 의미하지 않음.";
+            return "분석 기간에 음(-)의 방전 전류가 관측되지 않아 방전 구간이 확인되지 않았음. 따라서 방전 후 재충전 및 SOC 회복 여부는 평가할 수 없으며, 정상 동작을 의미하지 않음.";
+        }
         long charged=r.episodes.stream().filter(e->e.charge!=null).count(), recovered=r.episodes.stream().filter(e->e.recovered!=null).count();
         return "방전 전류 구간 "+r.episodes.size()+"회가 기록되었으며, 이후 양(+)의 재충전 전류 "+charged+"회 및 SOC 100% 회복 "+recovered+"회가 확인됨. "+(recovered==r.episodes.size()?"해당 관측 구간에서 방전·재충전 및 SOC 회복 동작을 확인하였음.":"완전 회복이 확인되지 않은 구간은 추가 로그 확인이 필요함.");
     }

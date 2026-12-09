@@ -31,7 +31,7 @@ const moduleMapStatuses = [
 
 function moduleMapData(records) {
     const groups = new Map([...moduleMapRegions.map(region => region[0]), '주소 미분류']
-        .map(name => [name, { name, installed: 0, stored: 0, total: 0, records: 0, inProgress: 0, addresses: new Map() }]));
+        .map(name => [name, { name, installed: 0, stored: 0, total: 0, records: 0, completed: 0, inProgress: 0, addresses: new Map() }]));
     for (const record of records) {
         const address = String(record.address || '').trim() || '주소 미입력';
         const group = groups.get(moduleMapRegion(address));
@@ -43,6 +43,7 @@ function moduleMapData(records) {
         group.records += 1;
         const rawStatus = String(record.work_status || '방문예정').replace(/\s+/g, '');
         const status = moduleMapStatuses.some(([name]) => name === rawStatus) ? rawStatus : '기타';
+        if (status === '작업완료') group.completed += 1;
         if (status === '작업중') group.inProgress += 1;
         const siteName = String(record.site_name || '').trim() || '국소명 미입력';
         const key = JSON.stringify([address, siteName]);
@@ -142,6 +143,7 @@ function renderModuleMap(records) {
     for (const [name, , lon, lat, x, y] of moduleMapRegions) {
         const group = groups.get(name);
         if (!isVisible(group)) continue;
+        const completionRate = group.records ? Math.round(group.completed / group.records * 100) : 0;
         const px = 110 + (lon - 125) * 48;
         const py = 25 + (38.7 - lat) * 68;
         const line = document.createElementNS(ns, 'path');
@@ -161,10 +163,11 @@ function renderModuleMap(records) {
         button.dataset.region = name;
         button.setAttribute('aria-pressed', 'false');
         button.setAttribute('aria-controls', 'moduleMapDetails');
-        button.setAttribute('aria-label', `${name} 총 ${format(group.total)}개, 설치 ${format(group.installed)}개, 보관 ${format(group.stored)}개${group.inProgress ? `, 작업중 ${group.inProgress}건` : ''}. 주소별 상세 보기`);
-        button.title = group.inProgress ? `작업중 ${group.inProgress}건 · 설치장소별 상세 보기` : '설치장소별 상세 보기';
+        button.setAttribute('aria-label', `${name} 완료율 ${completionRate}%, 총 ${format(group.total)}개, 설치 ${format(group.installed)}개, 보관 ${format(group.stored)}개${group.inProgress ? `, 작업중 ${group.inProgress}건` : ''}. 주소별 상세 보기`);
+        button.title = `완료율 ${completionRate}%${group.inProgress ? ` · 작업중 ${group.inProgress}건` : ''} · 설치장소별 상세 보기`;
         const label = document.createElement('span');
-        label.textContent = name;
+        label.className = 'module-map-region-label';
+        label.textContent = `${name} (완료율: ${completionRate}%)`;
         const count = document.createElement('strong');
         count.textContent = `${format(group.total)}개`;
         button.append(label, count);

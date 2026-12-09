@@ -1888,6 +1888,7 @@ h2 {
 .module-map-canvas circle.has-modules { fill: #278566; fill-opacity: .85; }
 .module-map-region { position: absolute; width: 22.62%; min-height: 36px; padding: 3px; display: flex; flex-direction: column; align-items: center; justify-content: center; border: 1px solid #e0e9e5; border-radius: 9px; background: #fff; color: #73867f; cursor: pointer; font: inherit; line-height: 1.3; }
 .module-map-region span { font-size: 10px; }
+.module-map-region .module-map-region-label { font-size: clamp(6px, 1.9vw, 8px); letter-spacing: -.2px; white-space: nowrap; }
 .module-map-region strong { font-size: 12px; font-variant-numeric: tabular-nums; }
 .module-map-region.has-modules { background: #edf8f2; color: #205c4a; border-color: #a7d3bf; }
 .module-map-region:hover, .module-map-region[aria-pressed="true"] { background: #d5eddf; border-color: #278566; color: #164c3a; }

@@ -73,6 +73,7 @@ try {
                 <button id="logoutButton" class="secondary-button logout-button" type="button">로그아웃</button>
                 <p class="session-remaining">세션남은 시간: <span id="sessionRemaining" role="timer">--:--</span></p>
                 <button id="extendSessionButton" class="secondary-button" type="button">세션 연장</button>
+                <button class="secondary-button page-reload mobile-refresh-button" type="button">새로고침</button>
                 <p id="sessionMessage" class="session-message" role="status"></p>
             </div>
             <section class="module-map-panel" aria-labelledby="moduleMapTitle">

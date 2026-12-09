@@ -1890,7 +1890,7 @@ h2 {
 .module-map-region span { font-size: 10px; }
 .module-map-region .module-map-region-heading { display: flex; align-items: center; justify-content: center; gap: 3px; min-width: 0; white-space: nowrap; }
 .module-map-region .module-map-region-label { font-size: clamp(8px, 2.4vw, 10px); font-weight: 700; letter-spacing: 0; white-space: nowrap; }
-.module-map-region .module-map-completion-rate { display: inline-flex; align-items: center; flex-shrink: 0; padding: 0 4px; border: 1px solid #54ad91; border-radius: 999px; background: #83cdb5; color: #153f35; font-size: clamp(8px, 2.6vw, 10px); font-weight: 800; line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
+.module-map-region .module-map-completion-rate { display: inline-flex; align-items: center; flex-shrink: 0; padding: 0 4px; border: 1px solid #54ad91; border-radius: 999px; background: #83cdb5; color: #153f35; font-size: clamp(8px, 2.6vw, 10px); line-height: 1; font-variant-numeric: tabular-nums; white-space: nowrap; }
 .module-map-region strong { font-size: 12px; font-variant-numeric: tabular-nums; }
 .module-map-region.has-modules { background: #edf8f2; color: #205c4a; border-color: #a7d3bf; }
 .module-map-region:hover, .module-map-region[aria-pressed="true"] { background: #d5eddf; border-color: #278566; color: #164c3a; }

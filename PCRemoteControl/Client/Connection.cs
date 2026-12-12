@@ -15,20 +15,23 @@ sealed class Connection : IDisposable
     readonly TcpClient tcp = new() { NoDelay = true };
     readonly SemaphoreSlim gate = new(1);
     SslStream stream = null!;
-    public async Task Open(string host, int port, object hello, Func<CancellationToken, string?> requestCode, CancellationToken token, bool deviceAuthentication = false, bool automaticReconnect = false)
+    public async Task Open(string host, int port, object hello, Func<CancellationToken, string?> requestCode, CancellationToken token, bool deviceAuthentication = false, bool automaticReconnect = false, string? connectAddress = null)
     {
+        string endpoint = string.IsNullOrWhiteSpace(connectAddress) ? host : connectAddress.Trim();
+        if (!string.IsNullOrWhiteSpace(connectAddress) && !System.Net.IPAddress.TryParse(endpoint, out _))
+            throw new ArgumentException("접속 IP에는 올바른 IP 주소를 입력하세요.", nameof(connectAddress));
         using var timeout = CancellationTokenSource.CreateLinkedTokenSource(token);
         timeout.CancelAfter(TimeSpan.FromSeconds(15));
-        try { await tcp.ConnectAsync(host, port, timeout.Token); }
+        try { await tcp.ConnectAsync(endpoint, port, timeout.Token); }
         catch (SocketException ex)
         {
-            throw new IOException($"Relay TCP 연결 실패 ({host}:{port}, {ex.SocketErrorCode}). 서버 주소·포트와 방화벽을 확인하세요. 모니터와 무관한 서버 접속 단계 오류입니다.", ex);
+            throw new IOException($"Relay TCP 연결 실패 ({endpoint}:{port}, {ex.SocketErrorCode}). 서버 주소·포트와 방화벽을 확인하세요. 모니터와 무관한 서버 접속 단계 오류입니다.", ex);
         }
         catch (OperationCanceledException ex) when (!token.IsCancellationRequested)
         {
-            throw new IOException($"Relay TCP 연결 시간 초과 ({host}:{port}). 외부망에서 해당 포트에 접근 가능한지 확인하세요.", ex);
+            throw new IOException($"Relay TCP 연결 시간 초과 ({endpoint}:{port}). 해당 포트에 접근 가능한지 확인하세요.", ex);
         }
-        DiagnosticLog.Write("connection-stage", "TCP connected; starting TLS");
+        DiagnosticLog.Write("connection-stage", $"TCP connected to {endpoint}:{port}; starting TLS for {host}");
         string? certificateError = null;
         stream = new SslStream(tcp.GetStream(), false, (_, certificate, chain, errors) =>
         {

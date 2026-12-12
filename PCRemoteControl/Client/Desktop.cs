@@ -10,7 +10,10 @@ static class Desktop
     [StructLayout(LayoutKind.Sequential)] struct KeyInput { public ushort key, scan; public uint flags, time; public UIntPtr extra; }
     [StructLayout(LayoutKind.Explicit)] struct InputUnion { [FieldOffset(0)] public MouseInput mouse; [FieldOffset(0)] public KeyInput key; }
     [StructLayout(LayoutKind.Sequential)] struct Input { public uint type; public InputUnion value; }
+    [StructLayout(LayoutKind.Sequential)] struct CursorInfo { public uint Size, Flags; public IntPtr Cursor; public Point Position; }
     [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, Input[] inputs, int size);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool GetCursorInfo(ref CursorInfo info);
+    [DllImport("user32.dll")] static extern IntPtr LoadCursor(IntPtr instance, IntPtr cursorName);
     [DllImport("user32.dll", SetLastError = true)] static extern IntPtr GetDC(IntPtr hwnd);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
     [DllImport("gdi32.dll", SetLastError = true)] static extern bool BitBlt(IntPtr destination, int x, int y, int width, int height, IntPtr source, int sourceX, int sourceY, uint operation);
@@ -61,6 +64,22 @@ static class Desktop
     }
     static readonly HashSet<int> keys = new();
     static readonly HashSet<string> buttons = new();
+    static readonly IntPtr sizeNwse = LoadCursor(IntPtr.Zero, new IntPtr(32642));
+    static readonly IntPtr sizeNesw = LoadCursor(IntPtr.Zero, new IntPtr(32643));
+    static readonly IntPtr sizeWe = LoadCursor(IntPtr.Zero, new IntPtr(32644));
+    static readonly IntPtr sizeNs = LoadCursor(IntPtr.Zero, new IntPtr(32645));
+
+    static string CursorShape(Rectangle bounds)
+    {
+        var info = new CursorInfo { Size = (uint)Marshal.SizeOf<CursorInfo>() };
+        if (!GetCursorInfo(ref info) || (info.Flags & 1) == 0 || !bounds.Contains(info.Position)) return "arrow";
+        if (info.Cursor == sizeNwse) return "size_nwse";
+        if (info.Cursor == sizeNesw) return "size_nesw";
+        if (info.Cursor == sizeWe) return "size_we";
+        if (info.Cursor == sizeNs) return "size_ns";
+        return "arrow";
+    }
+
     static void Send(Input input)
     {
         if (SendInput(1, new[] { input }, Marshal.SizeOf<Input>()) != 1)
@@ -117,7 +136,7 @@ static class Desktop
     public static CapturedFrame Capture(Rectangle bounds)
     {
         using var original = CaptureBitmap(bounds);
-        return FrameCodec.Encode(original);
+        return FrameCodec.Encode(original, CursorShape(bounds));
     }
     public static RawVideoFrame CaptureVideo(Rectangle bounds)
     {

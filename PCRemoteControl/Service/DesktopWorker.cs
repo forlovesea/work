@@ -125,7 +125,8 @@ static class DesktopWorker
                         if ((long)active.Width * active.Height > 40_000_000) throw new IOException("화면 해상도 제한 초과");
                         var frame = Desktop.Capture(active.Bounds);
                         response = new { monitors, selected_monitor = selected, desktop_epoch = epoch, desktop = desktopName,
-                            data = frame.Data, width = frame.Width, height = frame.Height, nearly_black = frame.NearlyBlack };
+                            data = frame.Data, width = frame.Width, height = frame.Height, nearly_black = frame.NearlyBlack,
+                            cursor_shape = frame.CursorShape };
                     }
                     else throw new IOException("Unsupported desktop operation.");
                     }

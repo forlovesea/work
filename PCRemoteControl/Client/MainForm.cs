@@ -1,11 +1,44 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 
 namespace PCRemoteControl;
 sealed class RemoteView : PictureBox
 {
     string message = "HOST에서 TARGET을 선택한 뒤 원격접속을 누르세요.";
+    double zoom = 1;
+    PointF remoteAnchor = new(.5f, .5f);
+    Point viewAnchor;
     public string Message { get => message; set { message = value; Invalidate(); } }
-    public RemoteView() { SetStyle(ControlStyles.Selectable, true); TabStop = true; }
+    public bool TryMap(Point point, bool clamp, out PointF position)
+    {
+        if (Image == null) { position = default; return false; }
+        return RemotePointer.TryMap(ClientSize, Image.Size, point, clamp, zoom, remoteAnchor, viewAnchor, out position);
+    }
+    public void ZoomAt(Point point, int wheelDelta)
+    {
+        if (Image == null || wheelDelta == 0 ||
+            !RemotePointer.TryMap(ClientSize, Image.Size, point, zoom > 1, zoom, remoteAnchor, viewAnchor, out var anchor))
+            return;
+        double next = Math.Clamp(zoom * (wheelDelta > 0 ? 1.5 : 1 / 1.5), 1, 4);
+        if (next == 1) { ResetZoom(); return; }
+        zoom = next;
+        remoteAnchor = anchor;
+        viewAnchor = point;
+        Invalidate();
+    }
+    public void ResetZoom()
+    {
+        zoom = 1;
+        remoteAnchor = new PointF(.5f, .5f);
+        viewAnchor = Point.Empty;
+        Invalidate();
+    }
+    public RemoteView()
+    {
+        SetStyle(ControlStyles.Selectable | ControlStyles.ResizeRedraw, true);
+        // Forward every physical press, including the second press of a double click.
+        SetStyle(ControlStyles.StandardDoubleClick, false);
+        TabStop = true;
+    }
     protected override bool IsInputKey(Keys keyData) => true;
     protected override void OnPaint(PaintEventArgs pe)
     {
@@ -13,11 +46,28 @@ sealed class RemoteView : PictureBox
         if (Image == null)
             TextRenderer.DrawText(pe.Graphics, message, Font, Rectangle.Inflate(ClientRectangle, -24, -24),
                 DarkTheme.Ink, TextFormatFlags.HorizontalCenter | TextFormatFlags.VerticalCenter | TextFormatFlags.WordBreak);
+        else if (zoom > 1)
+        {
+            var state = pe.Graphics.Save();
+            try
+            {
+                pe.Graphics.Clear(BackColor);
+                pe.Graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                pe.Graphics.DrawImage(Image, RemotePointer.DisplayBounds(ClientSize, Image.Size, zoom, remoteAnchor, viewAnchor));
+                var hint = new Rectangle(8, 8, 250, 28);
+                using var background = new SolidBrush(Color.FromArgb(210, 20, 24, 31));
+                pe.Graphics.FillRectangle(background, hint);
+                TextRenderer.DrawText(pe.Graphics, $"확대 {zoom:0.0}× · Ctrl+휠 · Ctrl+0 원래 크기",
+                    Font, hint, DarkTheme.Ink, TextFormatFlags.VerticalCenter | TextFormatFlags.NoPadding);
+            }
+            finally { pe.Graphics.Restore(state); }
+        }
     }
 }
 sealed class MainForm : Form
 {
     readonly TextBox server = new() { Width = 190, Text = "61.105.141.21", PlaceholderText = "relay.example.com" };
+    readonly TextBox connectAddress = new() { Width = 190, MaxLength = 45, PlaceholderText = "선택: 10.0.0.3" };
     readonly NumericUpDown port = new() { Minimum = 1, Maximum = 65535, Value = 61000, Width = 75 };
     readonly TextBox password = new() { Text = "jjh1234", UseSystemPasswordChar = true, Width = 100 };
     readonly Button passwordEye = new() { AccessibleName = "비밀번호 표시", FlatStyle = FlatStyle.Flat };
@@ -30,14 +80,15 @@ sealed class MainForm : Form
     readonly List<Button> captureButtons = new();
     string? desiredTarget, resumeToken;
     int negotiatedAttempts = 3;
-    bool targetSessionOpen, stopping, closing, recoveryBusy, remoteCancelled;
+    bool targetSessionOpen, stopping, closing, closeRequested, recoveryBusy, remoteCancelled;
+    Task? stopOperation;
 
     string RequestedMedia => useWebRtc.Checked ? "webrtc-v1" : "relay-jpeg";
     readonly ComboBox role = new() { DropDownStyle = ComboBoxStyle.DropDownList, Width = 100 };
-    readonly AppButton start = new() { Text = "서버 연결", AutoSize = true };
+    readonly AppButton start = new() { Text = "서버 연결", AutoSize = true, Variant = AppButtonVariant.Primary };
     readonly AppButton stop = new() { Text = "연결 중지", AutoSize = true, Enabled = false };
     readonly AppButton refresh = new() { Text = "목록 새로고침", AutoSize = true };
-    readonly AppButton connect = new() { Text = "원격접속", AutoSize = true };
+    readonly AppButton connect = new() { Text = "원격접속", AutoSize = true, Variant = AppButtonVariant.Primary };
     readonly AppButton disconnect = new() { Text = "원격접속 종료", AutoSize = true };
     readonly AppButton full = new() { Text = "전체 화면 (F11)", AutoSize = true };
     readonly AppButton secureAttention = new() { Text = "Ctrl+Alt+Del 보내기", AutoSize = true, Enabled = false };
@@ -78,6 +129,7 @@ sealed class MainForm : Form
     Rectangle oldBounds;
     FormWindowState oldState;
     long lastMove;
+    readonly RemotePointer pointer = new();
     long sentFramesAt;
     long lastFrameAt, pairedAt, receivedFrames, sentFrames, nextCaptureAt;
     int sessionGeneration;
@@ -104,7 +156,7 @@ sealed class MainForm : Form
         this.lockTarget = lockTarget ?? Desktop.Lock;
         this.watchdogFolder = watchdogFolder;
         fixedTarget = target;
-        Text = "PCRemoteControl v0.3.9 · Windows HOST / TARGET";
+        Text = "PCRemoteControl v0.4.1 · Windows HOST / TARGET";
         Size = new Size(1180, 780); MinimumSize = new Size(800, 500); KeyPreview = true;
         role.Items.AddRange(new object[] { "HOST", "TARGET" }); role.SelectedIndex = target ? 1 : 0;
         LoadSettings();
@@ -120,6 +172,9 @@ sealed class MainForm : Form
         passwordGroup.Controls.AddRange(new Control[] { password, passwordEye });
         settings.Controls.AddRange(new Control[] { new Label { Text = "Relay 주소", AutoSize = true }, server, port, role, new Label { Text = "비밀번호", AutoSize = true }, passwordGroup, new Label { Text = "TARGET 이름", AutoSize = true }, targetName, start, stop });
         settings.Controls.Add(useWebRtc);
+        settings.Controls.Add(new Label { Text = "접속 IP (선택)", AutoSize = true });
+        settings.Controls.Add(connectAddress);
+        settings.Controls.Add(new Label { Text = "빈칸이면 Relay 주소로 접속 · 인증서는 Relay 주소로 검증", AutoSize = true });
         settings.Controls.Add(sharedFolderPath);
         settings.Controls.AddRange(new Control[] { sharedFolder, selectSharedFolder });
         UpdateSharedFolderPath();
@@ -181,7 +236,7 @@ sealed class MainForm : Form
             captureButtons.Add(button); actions.Controls.Add(button);
         }
         actions.Controls.Add(copyRemoteScreen);
-        actions.Controls.Add(new Label { Text = "캡처 키는 TARGET으로 전송됩니다. Fn은 하드웨어 키라 전송할 수 없습니다.\nHOST 클립보드 복사는 ‘HOST로 화면 복사’를 사용하세요.", AutoSize = true });
+        actions.Controls.Add(new Label { Text = "Ctrl+휠: 원격 화면 확대/축소 · Ctrl+0: 원래 크기\n캡처 키는 TARGET으로 전송됩니다. Fn은 전송할 수 없습니다.\nHOST 클립보드 복사는 ‘HOST로 화면 복사’를 사용하세요.", AutoSize = true });
         actions.FlowDirection = FlowDirection.TopDown; actions.WrapContents = false;
         side.Padding = new Padding(10);
         side.Controls.Add(targets); side.Controls.Add(actions);
@@ -225,7 +280,7 @@ sealed class MainForm : Form
             if (monitors.SelectedItem is not MonitorInfo selected || selected.Id == remoteMonitor) return;
             pendingMonitor = selected.Id;
             monitorSwitching = true; UpdateControls();
-            await Send(new { type = "input", action = "release" });
+            await ReleaseRemoteInput();
             ClearMonitorFrame();
             await Send(new { type = "input", action = "select_monitor", monitor = selected.Id });
         };
@@ -236,19 +291,54 @@ sealed class MainForm : Form
             if (targetMode && paired && monitorSubscribed) await PublishMonitors();
         };
         capture.Tick += async (_, _) => await CaptureFrame();
-        view.MouseDown += async (_, e) => { view.Focus(); view.Capture = true; await Mouse(e, true); };
-        view.MouseUp += async (_, e) => { await Mouse(e, false); view.Capture = false; };
-        view.MouseMove += async (_, e) => { if (Environment.TickCount64 - lastMove > 35) { lastMove = Environment.TickCount64; await Mouse(e, null); } };
-        view.MouseWheel += async (_, e) => await Mouse(e, null, e.Delta);
+        view.MouseDown += async (_, e) =>
+        {
+            view.Focus();
+            if (!CanInput || view.Image == null ||
+                !view.TryMap(e.Location, false, out PointF mappedPosition)) return;
+            if (!pointer.Press(e.Button)) return;
+            view.Capture = true;
+            await Mouse(e, true);
+        };
+        view.MouseUp += async (_, e) =>
+        {
+            if (!pointer.Release(e.Button)) return;
+            // Queue the release before dropping capture; do not change capture after an await.
+            var sending = Mouse(e, false);
+            view.Capture = pointer.Dragging;
+            await sending;
+        };
+        view.MouseCaptureChanged += async (_, _) =>
+        {
+            if (!view.Capture && pointer.Dragging) await ReleaseRemoteInput();
+        };
+        view.MouseMove += async (_, e) =>
+        {
+            long interval = pointer.Dragging ? 16 : 35;
+            if (Environment.TickCount64 - lastMove >= interval) { lastMove = Environment.TickCount64; await Mouse(e, null); }
+        };
+        view.MouseWheel += async (_, e) =>
+        {
+            if ((ModifierKeys & Keys.Control) != 0 && CanInput) { view.ZoomAt(e.Location, e.Delta); return; }
+            await Mouse(e, null, e.Delta);
+        };
         KeyDown += async (_, e) =>
         {
+            if (CanInput && e.Control && (e.KeyCode == Keys.D0 || e.KeyCode == Keys.NumPad0))
+            { view.ResetZoom(); e.SuppressKeyPress = true; return; }
             if (e.KeyCode == Keys.F11) { ToggleFull(); e.SuppressKeyPress = true; return; }
             if (e.KeyCode == Keys.Escape && fullScreen) { ToggleFull(); e.SuppressKeyPress = true; return; }
             if (CanInput) { e.SuppressKeyPress = true; await Send(new { type = "input", action = "key", key = (int)e.KeyCode, down = true, monitor = remoteMonitor, desktop_epoch = desktopEpoch }); }
         };
-        KeyUp += async (_, e) => { if (CanInput && e.KeyCode != Keys.F11) { e.SuppressKeyPress = true; await Send(new { type = "input", action = "key", key = (int)e.KeyCode, down = false, monitor = remoteMonitor, desktop_epoch = desktopEpoch }); } };
-        view.LostFocus += async (_, _) => { if (paired && !targetMode) await Send(new { type = "input", action = "release" }); };
-        Deactivate += async (_, _) => { if (paired && !targetMode) await Send(new { type = "input", action = "release" }); };
+        KeyUp += async (_, e) =>
+        {
+            if (CanInput && e.Control && (e.KeyCode == Keys.D0 || e.KeyCode == Keys.NumPad0))
+            { e.SuppressKeyPress = true; return; }
+            if (CanInput && e.KeyCode != Keys.F11)
+            { e.SuppressKeyPress = true; await Send(new { type = "input", action = "key", key = (int)e.KeyCode, down = false, monitor = remoteMonitor, desktop_epoch = desktopEpoch }); }
+        };
+        view.LostFocus += async (_, _) => await ReleaseRemoteInput();
+        Deactivate += async (_, _) => await ReleaseRemoteInput();
         trayIcon.Icon = Icon ?? SystemIcons.Application;
         trayMenu.Items.Add("창 열기", null, (_, _) => RestoreFromTray());
         trayMenu.Items.Add("종료", null, (_, _) => Close());
@@ -258,9 +348,16 @@ sealed class MainForm : Form
         FormClosing += async (_, e) =>
         {
             if (closing) return;
+            if (closeRequested) { e.Cancel = true; return; }
+            if (stopping && stopOperation == null)
+            {
+                health.Stop(); WriteHealth("stopped"); closing = true;
+                return;
+            }
             e.Cancel = true;
-            if (stopping) return;
-            await Stop(); health.Stop(); WriteHealth("stopped"); closing = true; Close();
+            closeRequested = true;
+            await Stop();
+            health.Stop(); WriteHealth("stopped"); closing = true; Close();
         };
         FormClosed += (_, _) => { trayIcon.Visible = false; trayIcon.Dispose(); trayMenu.Dispose(); passwordTip.Dispose(); transferTip.Dispose(); health.Dispose(); heartbeat.Dispose(); capture.Dispose(); listing.Dispose(); view.Image?.Dispose(); };
         role.SelectedIndexChanged += (_, _) => UpdateControls();
@@ -302,6 +399,12 @@ sealed class MainForm : Form
         status.Indicator = dark ? Color.Orange : Color.MediumSeaGreen;
     }
     bool CanInput => paired && !targetMode && !monitorSwitching && view.Focused && view.Image != null;
+    async Task ReleaseRemoteInput()
+    {
+        pointer.Reset();
+        view.Capture = false;
+        if (paired && !targetMode) await Send(new { type = "input", action = "release" });
+    }
     void UpdateSharedFolderPath() => sharedFolderPath.Text = "공유 위치: " + shareDirectory;
     static string NormalizeShareDirectory(string path)
     {
@@ -347,7 +450,7 @@ sealed class MainForm : Form
         disconnect.Enabled = paired || recovery.Active; full.Enabled = !isTarget;
         secureAttention.Enabled = paired && !isTarget && serviceTarget;
         targetName.Enabled = isTarget && !running;
-        role.Enabled = server.Enabled = port.Enabled = password.Enabled = !running;
+        role.Enabled = server.Enabled = connectAddress.Enabled = port.Enabled = password.Enabled = !running;
         useWebRtc.Enabled = !running;
         if (fixedTarget) role.Enabled = false;
         start.Enabled = !running; stop.Enabled = running;
@@ -359,6 +462,7 @@ sealed class MainForm : Form
             using var doc = JsonDocument.Parse(File.ReadAllText(settingsFile));
             var s = doc.RootElement;
             server.Text = s.GetProperty("server").GetString(); port.Value = s.GetProperty("port").GetInt32();
+            connectAddress.Text = s.TryGetProperty("connectAddress", out var address) && address.ValueKind == JsonValueKind.String ? address.GetString() : "";
             id = s.GetProperty("id").GetString()!; targetName.Text = s.GetProperty("name").GetString();
             reconnectAttempts.Value = s.TryGetProperty("reconnectAttempts", out var retries) && retries.ValueKind == JsonValueKind.Number && retries.TryGetInt32(out int count) ? Math.Clamp(count, 0, 10) : 3;
             useWebRtc.Checked = s.TryGetProperty("useWebRtc", out var mediaPreference) && mediaPreference.ValueKind == JsonValueKind.True;
@@ -378,6 +482,7 @@ sealed class MainForm : Form
         File.WriteAllText(settingsFile, JsonSerializer.Serialize(new
         {
             server = server.Text.Trim(), port = (int)port.Value, id, name = targetName.Text,
+            connectAddress = connectAddress.Text.Trim(),
             useWebRtc = useWebRtc.Checked, reconnectAttempts = (int)reconnectAttempts.Value,
             sharedDirectory = shareDirectory
         }));
@@ -385,6 +490,7 @@ sealed class MainForm : Form
     async Task Start()
     {
         if (running) return;
+        if (!string.IsNullOrWhiteSpace(connectAddress.Text) && !System.Net.IPAddress.TryParse(connectAddress.Text.Trim(), out _)) { status.Text = "접속 IP에는 올바른 IP 주소를 입력하세요 (예: 10.0.0.3)."; return; }
         if (string.IsNullOrWhiteSpace(server.Text) || string.IsNullOrWhiteSpace(password.Text) || string.IsNullOrWhiteSpace(targetName.Text)) { status.Text = "서버 주소, 비밀번호, TARGET 이름을 확인하세요."; return; }
         if (port.Value >= 55000 && port.Value <= 60000) { status.Text = "55000~60000은 기존 스마트폰용 예약 포트입니다. 기본 61000을 사용하세요."; return; }
         try
@@ -418,7 +524,7 @@ sealed class MainForm : Form
                 await c.Open(server.Text.Trim(), (int)port.Value,
                     new { type = "hello", role = targetMode ? "target" : "host", password = password.Text,
                         id, name = targetName.Text, media = RequestedMedia, file_transfer = FileProtocol.Version, resume_token = resumeToken, reconnect_attempts = (int)reconnectAttempts.Value },
-                    RequestEmailCode, token, automaticReconnect: resumeToken != null);
+                    RequestEmailCode, token, automaticReconnect: resumeToken != null, connectAddress: connectAddress.Text);
                 resumeToken = c.ResumeToken;
                 connection = c; heartbeat.Start(); listing.Start(); capture.Start(); UpdateControls();
                 if (!recovery.Active)
@@ -481,8 +587,16 @@ sealed class MainForm : Form
     }
     async Task Stop()
     {
+        if (stopOperation != null) { await stopOperation; return; }
         if (stopping) return;
         stopping = true; WriteHealth("paused");
+        Task operation = StopCore();
+        stopOperation = operation;
+        try { await operation; }
+        finally { if (ReferenceEquals(stopOperation, operation)) stopOperation = null; }
+    }
+    async Task StopCore()
+    {
         await DisconnectRemote();
         lifetime?.Cancel(); connection?.Dispose(); resumeToken = null;
         if (!targetSessionOpen) status.Text = "연결 중지됨";
@@ -665,6 +779,8 @@ sealed class MainForm : Form
                 try
                 {
                     var bitmap = FrameCodec.Decode(m.GetProperty("data").GetBytesFromBase64());
+                    view.Cursor = RemotePointer.CursorFor(m.TryGetProperty("cursor_shape", out var cursorShape) && cursorShape.ValueKind == JsonValueKind.String
+                        ? cursorShape.GetString() : null);
                     desktopEpoch = m.TryGetProperty("desktop_epoch", out var epoch) && epoch.ValueKind == JsonValueKind.String ? epoch.GetString() : null;
                     var old = view.Image; view.Image = bitmap; old?.Dispose(); view.Invalidate();
                     lastFrameAt = Environment.TickCount64; receivedFrames++;
@@ -697,6 +813,8 @@ sealed class MainForm : Form
     void ClearMonitorFrame()
     {
         var old = view.Image; view.Image = null; old?.Dispose();
+        view.ResetZoom();
+        view.Cursor = Cursors.Default;
         view.Message = "선택한 모니터 화면을 기다리는 중입니다.";
         status.Text = "화면 수신 상태: 선택한 모니터 대기 중";
         lastFrameAt = 0; pairedAt = Environment.TickCount64; captureError = null;
@@ -743,8 +861,11 @@ sealed class MainForm : Form
         relayFrames = false;
         mediaSession?.Dispose();
         mediaSession = null;
-        paired = false; if (targetMode) Desktop.Release();
+        paired = false; pointer.Reset(); view.Capture = false;
+        if (targetMode) Desktop.Release();
         var old = view.Image; view.Image = null; old?.Dispose();
+        view.ResetZoom();
+        view.Cursor = Cursors.Default;
         view.Message = targetMode ? "TARGET 화면 공유 대기 중입니다." : "HOST에서 TARGET을 선택한 뒤 원격접속을 누르세요.";
     }
     void ShowFrameProblem(string message)
@@ -756,6 +877,7 @@ sealed class MainForm : Form
         }
         captureError = message;
         var old = view.Image; view.Image = null; old?.Dispose();
+        view.Cursor = Cursors.Default;
         view.Message = message; status.Text = message.Replace('\n', ' ');
         status.Indicator = Color.IndianRed;
     }
@@ -919,11 +1041,8 @@ sealed class MainForm : Form
     async Task Mouse(MouseEventArgs e, bool? down, int wheel = 0)
     {
         if (!CanInput || view.Image == null) return;
-        double scale = Math.Min((double)view.ClientSize.Width / view.Image.Width, (double)view.ClientSize.Height / view.Image.Height);
-        double w = view.Image.Width * scale, h = view.Image.Height * scale;
-        double x = (e.X - (view.ClientSize.Width - w) / 2) / w, y = (e.Y - (view.ClientSize.Height - h) / 2) / h;
-        if ((x < 0 || x > 1 || y < 0 || y > 1) && down != false && !view.Capture) return;
-        var m = new Dictionary<string, object> { ["type"] = "input", ["action"] = "mouse", ["x"] = Math.Clamp(x, 0, 1), ["y"] = Math.Clamp(y, 0, 1) };
+        if (!view.TryMap(e.Location, pointer.Dragging || down == false, out var position)) return;
+        var m = new Dictionary<string, object> { ["type"] = "input", ["action"] = "mouse", ["x"] = position.X, ["y"] = position.Y };
         if (remoteMonitor != null) m["monitor"] = remoteMonitor;
         if (desktopEpoch != null) m["desktop_epoch"] = desktopEpoch;
         if (down.HasValue) { m["button"] = e.Button switch { MouseButtons.Left => "left", MouseButtons.Right => "right", _ => "middle" }; m["down"] = down.Value; }

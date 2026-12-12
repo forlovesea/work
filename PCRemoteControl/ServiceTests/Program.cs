@@ -26,7 +26,7 @@ static class Program
             form.DrawToBitmap(preview, new Rectangle(Point.Empty, form.Size));
             Directory.CreateDirectory("ServiceTests/obj");
             preview.Save("ServiceTests/obj/manager-preview.png");
-            Check(form.Text.Contains("0.3.9"), "single EXE manager form initializes");
+            Check(form.Text.Contains("0.4.1"), "single EXE manager form initializes");
             form.Close();
         }
         var recovery = new SessionReconnect();

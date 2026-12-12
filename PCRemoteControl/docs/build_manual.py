@@ -1,4 +1,4 @@
-"""Build the Korean v0.3.9 operations manual with python-docx."""
+"""Build the Korean v0.4.1 operations manual with python-docx."""
 from pathlib import Path
 
 from docx import Document
@@ -43,7 +43,7 @@ d.styles["Heading 2"].font.color.rgb = RGBColor.from_string(BLUE)
 
 footer = section.footer.paragraphs[0]
 footer.alignment = WD_ALIGN_PARAGRAPH.RIGHT
-footer.add_run("PCRemoteControl v0.3.9  |  ")
+footer.add_run("PCRemoteControl v0.4.1  |  ")
 page_field = OxmlElement("w:fldSimple")
 page_field.set(qn("w:instr"), "PAGE")
 footer._p.append(page_field)
@@ -183,7 +183,7 @@ def callout(text, fill="FFF4D6"):
 
 d.add_paragraph("PCRemoteControl", "Title")
 d.add_paragraph("설치 · 실행 · 관리 매뉴얼", "Subtitle")
-p("현재 코드 기준 v0.3.9  |  문서 확인일 2026년 12월 7일")
+p("현재 코드 기준 v0.4.1  |  문서 확인일 2026년 12월 12일")
 p("Windows HOST와 TARGET, TARGET 서비스, Watchdog 및 Linux Relay의 설치와 일상 운영을 안내합니다. 이 문서는 현재 기능을 기준으로 작성되었으며, 과거 버전의 제한이나 배포 절차는 적용되지 않을 수 있습니다.")
 callout("빠른 시작: Relay 준비 → TARGET 실행/서비스 설치 → HOST 인증 및 접속 → 화면·입력·파일 기능 확인", "E4F2F1")
 h("구성 및 연결 흐름")
@@ -228,10 +228,10 @@ p("Windows 실행 파일과 Linux Relay는 별도 배포물입니다. HOST/TARGE
 table(
     ["배포물", "주요 용도"],
     [
-        ["PCRemoteControl-v0.3.9.exe", "HOST 또는 로그인된 사용자용 일반 TARGET"],
-        ["PCRemoteControl.Target-v0.3.9.exe", "서비스 TARGET 설치·설정·시작·중지·제거 관리"],
-        ["PCRemoteControl.Watchdog-v0.3.9.exe", "일반 TARGET 프로세스 감시"],
-        ["SHA256SUMS-v0.3.9.txt", "배포 파일 무결성 확인"],
+        ["PCRemoteControl-v0.4.1.exe", "HOST 또는 로그인된 사용자용 일반 TARGET"],
+        ["PCRemoteControl.Target-v0.4.1.exe", "서비스 TARGET 설치·설정·시작·중지·제거 관리"],
+        ["PCRemoteControl.Watchdog-v0.4.1.exe", "일반 TARGET 프로세스 감시"],
+        ["SHA256SUMS-v0.4.1.txt", "배포 파일 무결성 확인"],
         ["server/relay.py 및 install.sh", "Linux Relay 배포와 업데이트"],
     ],
     [6.4, 10.6],
@@ -277,7 +277,7 @@ callout("Relay를 재시작하면 기존 연결도 끊깁니다. 키 파일은 �
 
 page("3. 일반 TARGET 및 HOST 사용")
 h("일반 TARGET 설정")
-bullet("PCRemoteControl-v0.3.9.exe를 실행하고 역할을 TARGET으로 선택합니다.")
+bullet("PCRemoteControl-v0.4.1.exe를 실행하고 역할을 TARGET으로 선택합니다.")
 bullet("Relay 주소, 포트, 공통 비밀번호와 TARGET 이름을 입력하고 서버 연결을 누른 뒤 이메일 인증을 마칩니다.")
 bullet("TARGET 공유 폴더 선택...에서 공유 위치를 지정합니다. 설정은 Windows 사용자 프로필에 저장됩니다.")
 bullet("TARGET의 로컬 화면은 원격 접속 중에도 계속 보입니다. 화면 감추기 기능은 제거되었습니다.")
@@ -298,9 +298,31 @@ table(
     [4.0, 13.0],
 )
 
+page("3-1. 내부망 IP 접속과 v0.4.1 변경 사항")
+h("내부 IP 10.0.0.3으로 접속")
+p("10.0.0.3이 Relay 서버의 내부 IP이고 HOST에서 같은 LAN 또는 VPN으로 접근 가능한 경우 사용합니다. 제어할 TARGET PC의 IP를 입력하는 기능이 아닙니다.")
+table(["설정 항목", "내부망", "외부망"], [
+    ["Relay 주소", "61.105.141.21 또는 기존 인증서의 DNS 이름", "기존 공인 주소 또는 인증서의 DNS 이름"],
+    ["포트", "61000", "61000"],
+    ["접속 IP (선택)", "10.0.0.3", "빈칸"],
+], [4.0, 6.5, 6.5])
+p("서버 연결을 중지한 뒤 접속 IP를 입력하고 다시 연결합니다. 설정은 저장되며 자동 재접속에도 적용됩니다. 공인/내부 경로 자동 전환은 하지 않으므로 외부망으로 이동할 때에는 접속 IP를 비우세요.")
+p("실제 TCP 연결은 접속 IP로 보내고 TLS 인증서는 Relay 주소로 검증합니다. 기존 공인 주소의 인증서 검증이 정상이라면 내부 IP SAN을 추가할 필요가 없습니다. 인증서 신뢰·유효기간 검증과 비밀번호·이메일 인증은 그대로 유지됩니다.")
+h("서버와 TARGET 변경 여부")
+p("이번 접속 IP 기능에는 Relay 코드 업데이트가 필요 없습니다. 기본 수신 주소는 0.0.0.0이며 서버 방화벽에서 내부망의 TCP 61000을 허용해야 합니다. 운영 서버에서 --bind를 별도로 지정했다면 내부 주소에서도 수신하는지 확인하세요.")
+p("HOST와 TARGET은 공인/내부 주소가 달라도 같은 Relay 프로세스에 연결되면 됩니다. 이미 정상 연결된 TARGET 서비스는 갱신할 필요가 없습니다. 접속 IP 옵션은 일반 HOST/TARGET 앱에만 있으며 서비스 관리 UI에는 없습니다.")
+h("연결 확인 순서")
+code("Test-NetConnection 10.0.0.3 -Port 61000")
+bullet("TcpTestSucceeded가 True인지 확인합니다. False이면 LAN/VPN 경로, 서버 수신 주소와 방화벽을 확인합니다.")
+bullet("서버 연결 → 이메일 인증 → TARGET 목록 → 원격 화면·입력 순서로 확인합니다. 포트 접근 성공만으로 원격제어 성공을 보장하지는 않습니다.")
+h("v0.4.0에서 이어지는 개선")
+bullet("주요 동작 버튼을 강조하고 원격 창의 가로·세로·대각선 크기 조절 커서를 표시합니다. 커서 표시에는 HOST와 TARGET 양쪽 v0.4.0 이상이 필요합니다.")
+bullet("HOST, TARGET 서비스 관리 창과 Watchdog의 중복 실행을 방지하며, 서버 연결 중지 후 HOST 종료 처리를 보완했습니다.")
+p("v0.4.1 클라이언트·서비스 빌드와 인증서 거부 테스트 8개를 통과했습니다. 실제 10.0.0.3 운영망에서의 화면·입력 시험은 별도로 수행해야 합니다.")
+
 page("4. TARGET 서비스 설치와 관리")
 h("서비스 설치")
-bullet("PCRemoteControl.Target-v0.3.9.exe를 실행하고 UAC 관리자 권한 요청을 승인합니다.")
+bullet("PCRemoteControl.Target-v0.4.1.exe를 실행하고 UAC 관리자 권한 요청을 승인합니다.")
 bullet("Relay 주소, 포트, 표시할 TARGET 이름, 재접속 횟수와 공유 폴더를 확인합니다.")
 bullet("설치 / 설정 저장 후 시작을 누릅니다. Windows 서비스는 LocalSystem으로 실행되고 부팅 시 자동 시작합니다.")
 bullet("설치 후 서버 등록 정보 복사를 눌러 JSON ID/해시를 Relay의 target-keys.json에 등록하고 Relay를 재시작합니다.")
@@ -353,7 +375,7 @@ callout("파일 전송을 활성화하려면 HOST/TARGET v0.3.6 이상과 Relay�
 
 page("6. Watchdog 및 재접속")
 h("Watchdog 사용")
-p("PCRemoteControl.Watchdog-v0.3.9.exe는 로그인된 Windows 사용자 세션에서 일반 TARGET을 시작·감시합니다. Watchdog가 시작한 TARGET만 복구 대상으로 추적합니다. 로그인 전 실행, 서비스 TARGET 대체, Windows 전원/절전 복구 기능은 아닙니다.")
+p("PCRemoteControl.Watchdog-v0.4.1.exe는 로그인된 Windows 사용자 세션에서 일반 TARGET을 시작·감시합니다. Watchdog가 시작한 TARGET만 복구 대상으로 추적합니다. 로그인 전 실행, 서비스 TARGET 대체, Windows 전원/절전 복구 기능은 아닙니다.")
 table(
     ["상황", "동작"],
     [
@@ -402,7 +424,7 @@ table(
         ["Relay에 연결할 수 없음", "서버 서비스와 TCP 61000 수신, 방화벽/보안 그룹, 입력 주소와 포트 확인"],
         ["인증서 오류", "Relay 주소와 인증서 SAN 일치, 만료일, Windows 신뢰 체인 및 PC 시각 확인"],
         ["비밀번호 또는 이메일 인증 실패", "Relay와 클라이언트 비밀번호 일치, SMTP 설정/수신, 코드 입력 시간 확인"],
-        ["HOST 목록에 TARGET이 없음", "TARGET 실행/서비스 상태, 동일 Relay 주소 사용, 서비스 기기 키 등록 및 Relay 재시작 확인"],
+        ["HOST 목록에 TARGET이 없음", "TARGET 실행/서비스 상태, 동일 Relay 프로세스 연결, 서비스 기기 키 등록 및 Relay 재시작 확인"],
         ["화면은 보이나 입력이 안 됨", "HOST 화면 포커스, TARGET 화면/보안 정책, 일반 TARGET과 서비스 TARGET 구분 확인"],
         ["파일 전송 버튼 비활성", "HOST 접속 여부, 두 앱 파일 전송 지원, Relay 프로토콜 호환 여부 확인"],
         ["서비스가 목록에 나오지 않음", "관리 창의 서비스 상태 및 service.log, Relay target-keys.json ID/해시 및 파일 권한 확인"],
@@ -423,7 +445,7 @@ for item in (
 h("문서 및 소스")
 p("현재 코드와 추가 운영 정보를 확인할 때는 https://github.com/forlovesea/work/tree/main/PCRemoteControl 및 해당 저장소의 Service/README.md를 기준으로 합니다. 과거 릴리스의 문서나 설정은 현재 서비스에 그대로 복사하지 마세요.")
 
-d.core_properties.title = "PCRemoteControl v0.3.9 설치 실행 관리 매뉴얼"
+d.core_properties.title = "PCRemoteControl v0.4.1 설치 실행 관리 매뉴얼"
 d.core_properties.subject = "Windows HOST TARGET, TARGET 서비스, Watchdog 및 Linux Relay 운영"
 d.core_properties.author = "PCRemoteControl"
 d.save(OUTPUT)

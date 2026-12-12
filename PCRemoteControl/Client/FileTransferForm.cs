@@ -10,9 +10,9 @@ sealed class FileTransferForm : Form
     readonly Label status = new() { Dock = DockStyle.Bottom, Height = 42, Padding = new Padding(8), AutoEllipsis = true, Text = "TARGET 공유 폴더를 불러오는 중…" };
     readonly ProgressBar progress = new() { Dock = DockStyle.Bottom, Height = 20, Maximum = 1000 };
     readonly TextBox log = new() { Dock = DockStyle.Bottom, Height = 100, Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical };
-    readonly AppButton upload = new() { Text = "업로드 · HOST → TARGET", AutoSize = true };
-    readonly AppButton download = new() { Text = "다운로드 · TARGET → HOST", AutoSize = true };
-    readonly AppButton cancel = new() { Text = "전송 취소", AutoSize = true, Enabled = false };
+    readonly AppButton upload = new() { Text = "업로드 · HOST → TARGET", AutoSize = true, Variant = AppButtonVariant.Primary };
+    readonly AppButton download = new() { Text = "다운로드 · TARGET → HOST", AutoSize = true, Variant = AppButtonVariant.Primary };
+    readonly AppButton cancel = new() { Text = "전송 취소", AutoSize = true, Enabled = false, Variant = AppButtonVariant.Danger };
     readonly AppButton refresh = new() { Text = "새로고침", AutoSize = true };
     readonly AppButton up = new() { Text = "상위 폴더", AutoSize = true };
     readonly AppButton next = new() { Text = "다음 목록", AutoSize = true, Enabled = false };

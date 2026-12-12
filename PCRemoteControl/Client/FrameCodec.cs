@@ -3,7 +3,7 @@ using System.Runtime.InteropServices;
 
 namespace PCRemoteControl;
 
-sealed record CapturedFrame(byte[] Data, int Width, int Height, bool NearlyBlack);
+sealed record CapturedFrame(byte[] Data, int Width, int Height, bool NearlyBlack, string CursorShape = "arrow");
 sealed record RawVideoFrame(byte[] Data, int Width, int Height);
 
 static class FrameCodec
@@ -32,7 +32,7 @@ static class FrameCodec
         finally { resized.UnlockBits(data); }
     }
 
-    public static CapturedFrame Encode(Bitmap original)
+    public static CapturedFrame Encode(Bitmap original, string cursorShape = "arrow")
     {
         double scale = Math.Min(1, 1600.0 / original.Width);
         using var resized = CreateSurface(Math.Max(1, (int)(original.Width * scale)), Math.Max(1, (int)(original.Height * scale)));
@@ -49,7 +49,7 @@ static class FrameCodec
         using var parameters = new EncoderParameters(1);
         parameters.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 65L);
         resized.Save(buffer, ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid), parameters);
-        return new CapturedFrame(buffer.ToArray(), resized.Width, resized.Height, black);
+        return new CapturedFrame(buffer.ToArray(), resized.Width, resized.Height, black, cursorShape);
     }
 
     public static Bitmap Decode(byte[] data)

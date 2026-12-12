@@ -212,7 +212,8 @@ sealed class TargetService
                         if (current != catalog) { await PublishCatalog(connection, result, true, token); catalog = current; }
                         await connection.Send(new { type = "frame", data = result.GetProperty("data"), width = result.GetProperty("width"),
                             height = result.GetProperty("height"), nearly_black = result.GetProperty("nearly_black"),
-                            monitor = result.GetProperty("selected_monitor"), desktop_epoch = result.GetProperty("desktop_epoch") }, token);
+                            monitor = result.GetProperty("selected_monitor"), desktop_epoch = result.GetProperty("desktop_epoch"),
+                            cursor_shape = result.GetProperty("cursor_shape") }, token);
                         lastError = null; captureAt = Environment.TickCount64 + (files?.IsBusy == true ? 500 : 150);
                     }
                     catch (Exception ex) when (!token.IsCancellationRequested)

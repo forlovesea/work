@@ -7,7 +7,9 @@ using PCRemoteControl;
 
 foreach (bool expired in new[] { true, false })
 foreach (bool device in new[] { false, true })
+foreach (string? connectAddress in new string?[] { null, "127.0.0.1" })
 {
+    string? tlsServerName = null;
     using var key = RSA.Create(2048);
     var request = new CertificateRequest("CN=localhost", key, HashAlgorithmName.SHA256, RSASignaturePadding.Pkcs1);
     using var generated = request.CreateSelfSigned(DateTimeOffset.UtcNow.AddDays(-2), DateTimeOffset.UtcNow.AddDays(expired ? -1 : 1));
@@ -19,7 +21,10 @@ foreach (bool device in new[] { false, true })
     {
         using var peer = await listener.AcceptTcpClientAsync(timeout.Token);
         using var tls = new SslStream(peer.GetStream());
-        try { await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions { ServerCertificate = cert }, timeout.Token); }
+        try { await tls.AuthenticateAsServerAsync(new SslServerAuthenticationOptions
+        {
+            ServerCertificateSelectionCallback = (_, name) => { tlsServerName = name; return cert; }
+        }, timeout.Token); }
         catch (System.Security.Authentication.AuthenticationException) { }
         catch (IOException) { }
     });
@@ -27,7 +32,7 @@ foreach (bool device in new[] { false, true })
     bool askedForCode = false;
     try
     {
-        await connection.Open("localhost", ((IPEndPoint)listener.LocalEndpoint).Port, new { type = "hello" }, _ => { askedForCode = true; return "123456"; }, timeout.Token, deviceAuthentication: device);
+        await connection.Open("localhost", ((IPEndPoint)listener.LocalEndpoint).Port, new { type = "hello" }, _ => { askedForCode = true; return "123456"; }, timeout.Token, deviceAuthentication: device, connectAddress: connectAddress);
         throw new Exception("Invalid certificate was accepted.");
     }
     catch (RelayCertificateException ex)
@@ -38,5 +43,6 @@ foreach (bool device in new[] { false, true })
         if (!expired && !ex.Message.Contains("검증 실패")) throw new Exception("Untrusted certificate was not identified.");
     }
     await server;
+    if (tlsServerName != "localhost") throw new Exception("TCP override changed the TLS server identity.");
     Console.WriteLine($"PASS: device={device} " + (expired ? "expired certificate rejected with time guidance" : "untrusted certificate rejected without bypass"));
 }

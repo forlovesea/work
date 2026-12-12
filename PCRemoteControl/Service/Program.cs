@@ -75,8 +75,13 @@ static class Program
                 { MessageBox.Show("TARGET 서비스 관리에는 관리자 권한이 필요합니다. 실행 파일을 다시 열어 권한 요청을 허용하세요.", "권한 요청 취소"); }
                 return 0;
             }
+            using var singleInstance = new Mutex(false, "Local\\PCRemoteControl.TargetManager");
+            bool owns;
+            try { owns = singleInstance.WaitOne(0); } catch (AbandonedMutexException) { owns = true; }
+            if (!owns) return 0;
             ApplicationConfiguration.Initialize();
-            Application.Run(new ServiceManagerForm());
+            try { Application.Run(new ServiceManagerForm()); }
+            finally { singleInstance.ReleaseMutex(); }
             return 0;
         }
         catch (Exception ex)

@@ -1,6 +1,6 @@
-﻿param([switch]$IncludeWatchdog, [switch]$IncludeService)
+param([switch]$IncludeWatchdog, [switch]$IncludeService)
 $ErrorActionPreference = 'Stop'
-$version = '0.3.9'
+$version = '0.4.1'
 $clientExeName = "PCRemoteControl-v$version.exe"
 $releaseDir = Join-Path $PSScriptRoot "release/v$version"
 $publishDir = Join-Path $PSScriptRoot "Client/obj/publish-v$version"

@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Reflection;
 using System.Runtime.InteropServices;
 using System.Security.AccessControl;
@@ -17,10 +17,10 @@ sealed class ServiceManagerForm : Form
     readonly Label sharedDirectoryLabel = new() { AutoSize = true, MaximumSize = new Size(700, 0) };
     readonly TextBox registration = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill };
     readonly TextBox details = new() { Multiline = true, ReadOnly = true, ScrollBars = ScrollBars.Vertical, Dock = DockStyle.Fill };
-    readonly AppButton install = new() { Text = "설치 / 설정 저장 후 시작", AutoSize = true };
-    readonly AppButton start = new() { Text = "시작", AutoSize = true };
+    readonly AppButton install = new() { Text = "설치 / 설정 저장 후 시작", AutoSize = true, Variant = AppButtonVariant.Primary };
+    readonly AppButton start = new() { Text = "시작", AutoSize = true, Variant = AppButtonVariant.Primary };
     readonly AppButton stop = new() { Text = "중지", AutoSize = true };
-    readonly AppButton remove = new() { Text = "서비스 제거", AutoSize = true };
+    readonly AppButton remove = new() { Text = "서비스 제거", AutoSize = true, Variant = AppButtonVariant.Danger };
     readonly AppButton copy = new() { Text = "서버 등록 정보 복사", AutoSize = true };
     readonly AppButton selectSharedFolder = new() { Text = "공유 폴더 선택...", AutoSize = true };
     readonly AppButton openSharedFolder = new() { Text = "TARGET 공유 폴더 열기 (관리자)", AutoSize = true };
@@ -35,7 +35,7 @@ sealed class ServiceManagerForm : Form
 
     public ServiceManagerForm()
     {
-        Text = "PCRemoteControl v0.3.9 · TARGET 서비스 관리";
+        Text = "PCRemoteControl v0.4.1 · TARGET 서비스 관리";
         Size = new Size(820, 750); MinimumSize = new Size(720, 650); StartPosition = FormStartPosition.CenterScreen;
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 10 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));

@@ -1,0 +1,3 @@
+Python syntax: PASS
+Both GUI window titles: PASS (Linux virtual display)
+Windows EXE/hardware: not tested

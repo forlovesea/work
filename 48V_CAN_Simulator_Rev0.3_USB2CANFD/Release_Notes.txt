@@ -1,0 +1,11 @@
+48V CAN Simulator v1.0.0
+=======================
+Baseline: ControlLayoutFix (USB2CANFD / SLCAN)
+Both applications show SW version in window title and version bar.
+Version is maintained centrally in app_version.py.
+CAN Rev 0.3 / protocol 1.2 and simulated battery FW fields unchanged.
+INFO automatic polling and retry improvements remain outside this change.
+Windows EXE build and hardware qualification pending.
+
+
+v1.0.1: Rectifier Operation / Status beginner guide expanded; section navigation added. No CAN protocol or control changes. INFO polling/retry issues remain unchanged. Both apps share SW version.

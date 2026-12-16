@@ -9,3 +9,14 @@ Windows EXE build and hardware qualification pending.
 
 
 v1.0.1: Rectifier Operation / Status beginner guide expanded; section navigation added. No CAN protocol or control changes. INFO polling/retry issues remain unchanged. Both apps share SW version.
+
+v1.0.2: Both Windows apps: all help dialogs include English expansions, Korean definitions and navigable glossary. Battery Operation / Status guide expanded. No wire protocol, INFO polling, or control changes.
+
+
+v1.0.3: Rectifier Operation / Contact cards retain fixed category background colors in all states; right-hand status values preserve warning, fault and unavailable colors. Battery layout and CAN logic unchanged.
+
+[v1.0.4]
+배터리 운전 상태 / 접점에도 정류기와 동일한 고정 행 색상 및 상태값 색상을 적용.
+정류기와 배터리 각각 중복 실행 방지 (Windows 세션별 named mutex, Linux 사용자별 flock). 서로 다른 프로그램은 동시 실행 가능. 정상 종료 및 강제 종료 시 OS가 잠금 해제. CAN 프로토콜 변경 없음.
+
+[v1.0.5] 공통 약어 사전 HB 영문 표기를 Heartbeat로 통일. 중복 괄호 제거. CAN 통신 및 제어 로직 변경 없음.

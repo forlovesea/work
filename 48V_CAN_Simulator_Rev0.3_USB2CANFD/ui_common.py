@@ -1,5 +1,6 @@
 import tkinter as tk
 from tkinter import ttk
+from help_glossary import glossary_sections
 
 HEADER='#17334d'
 LAMP={'#16834a':'#85F0AC','#dc2626':'#FCA5A5','#d97706':'#FCD38D','#64748b':'#CBD5E1'}
@@ -70,11 +71,12 @@ ROW_PALETTE=(('#DDECFB','#235989'),('#DCF5E6','#166534'),
 
 class StateCards:
     """Compact state-card layout. Supports explicit row grouping."""
-    def __init__(self,parent,keys=None,columns=4,rows=None):
+    def __init__(self,parent,keys=None,columns=4,rows=None,category_style=False):
         self.cells={}
         self.last={}
         self.keys=[]
         self.row_colors={}
+        self.category_style=category_style
         if rows is None:
             rows=[]
             source=keys or []
@@ -88,12 +90,13 @@ class StateCards:
             for c,key in enumerate(row_keys):
                 self.keys.append(key)
                 self.row_colors[key]=ROW_PALETTE[r % len(ROW_PALETTE)]
-                card=tk.Frame(parent,bg='#E9EFF5',padx=7,pady=3)
+                base_bg,base_fg=self.row_colors[key]
+                card=tk.Frame(parent,bg=base_bg if category_style else '#E9EFF5',padx=7,pady=3)
                 card.grid(row=r,column=c,sticky='nsew',padx=2,pady=2)
-                title=tk.Label(card,text=key,bg='#E9EFF5',fg='#475569',font=('Malgun Gothic',9))
+                title=tk.Label(card,text=key,bg=base_bg if category_style else '#E9EFF5',fg=base_fg if category_style else '#475569',font=('Malgun Gothic',9))
                 title.pack(side='left')
                 val=tk.Label(card,text='—',bg='#E9EFF5',fg='#475569',font=('Malgun Gothic',10,'bold'),anchor='e')
-                val.pack(side='right',padx=(8,0))
+                val.pack(side='right',padx=(8,0),ipadx=5 if category_style else 0,ipady=1 if category_style else 0)
                 self.cells[key]=(card,title,val)
     def update(self,values):
         for key in self.keys:
@@ -104,8 +107,9 @@ class StateCards:
             text,tone=item
             bg,fg=self.row_colors[key] if tone in ('good','info') else PALETTE[tone]
             card,title,val=self.cells[key]
-            card.configure(bg=bg)
-            title.configure(bg=bg,fg=fg)
+            card_bg,card_fg=self.row_colors[key] if self.category_style else (bg,fg)
+            card.configure(bg=card_bg)
+            title.configure(bg=card_bg,fg=card_fg)
             val.configure(text=text,bg=bg,fg=fg)
 
 def flag(v,yes='허가',no='금지',bad=False):
@@ -122,7 +126,7 @@ def mode_value(mode):
     return (mode, 'bad' if mode=='보호/고장' else 'neutral' if mode in ('전원 OFF','Sleep','초기') else 'info')
 
 HELP={
-'운전 / 상태': [('전원 / 통신','상단 전원 버튼은 장비의 응용 계층 동작을 시작하거나 중지합니다. COM 연결은 별도입니다. CAN 송수신 허용은 장애 주입용입니다.'),('STAT · 0x181','팩 전압(V), 전류(A: 충전 + / 방전 -), SOC(충전율), SOH(건강도), 잔여 용량(Ah). N/A는 무효값입니다.'),('LIM · 0x1A1','충전 전압·전류 상한과 방전 전류 상한·전압 하한. 배터리 허가가 없으면 해당 전류 상한은 0입니다.'),('STATE · 0x1E1','운전 모드, 충·방전 허가 및 경로, CAN 제어 활성, 초기화, 접점 상태를 표시합니다. 정상/정보 상태는 행별 파스텔 색(운전 모드: 파랑, 충·방전 허가: 민트, HB/CAN: 연보라, 접점: 청록)으로 구분합니다. 주황 제한/대기, 빨강 이상, 회색 미확인/OFF는 행 색보다 우선합니다.'),('접점 1 / 2 / 3','접점 1은 충전 보호, 2는 방전 보호: 정상 Close. 접점 3은 Fault: 정상 Open. 만충 전압 차단만 발생하면 접점 1은 Close 유지. 정보 유효 비트가 없으면 미확인.'),('제어 / 시험','정류기 CMD(0x121)는 충·방전 허가/금지 및 경보 재평가 요청, REQ(0x201)는 상태 즉시 조회입니다. ACK(0x141)로 결과 확인. 배터리의 로컬 허가와 보호가 우선합니다. 배터리 입력값은 물리 모델이 아닌 독립 시험값입니다.')],
+'운전 / 상태': [('전원 / 통신','상단 전원 버튼은 장비의 응용 계층 동작을 시작하거나 중지합니다. COM 연결은 별도입니다. CAN 송수신 허용은 장애 주입용입니다.'),('STAT · 0x181','팩 전압(V), 전류(A: 충전 + / 방전 -), SOC(충전율), SOH(건강도), 잔여 용량(Ah). N/A는 무효값입니다.'),('LIM · 0x1A1','충전 전압·전류 상한과 방전 전류 상한·전압 하한. 배터리 허가가 없으면 해당 전류 상한은 0입니다.'),('STATE · 0x1E1','운전 모드, 충·방전 허가 및 경로, CAN 제어 활성, 초기화, 접점 상태를 표시합니다. 카드 배경과 항목명은 행별 파스텔 색(운전 모드: 파랑, 충·방전 허가: 민트, HB/CAN: 연보라, 접점: 청록)을 유지합니다. 오른쪽 상태값만 주황(제한/대기), 빨강(이상), 회색(미확인/OFF)으로 구분합니다.'),('접점 1 / 2 / 3','접점 1은 충전 보호, 2는 방전 보호: 정상 Close. 접점 3은 Fault: 정상 Open. 만충 전압 차단만 발생하면 접점 1은 Close 유지. 정보 유효 비트가 없으면 미확인.'),('제어 / 시험','정류기 CMD(0x121)는 충·방전 허가/금지 및 경보 재평가 요청, REQ(0x201)는 상태 즉시 조회입니다. ACK(0x141)로 결과 확인. 배터리의 로컬 허가와 보호가 우선합니다. 배터리 입력값은 물리 모델이 아닌 독립 시험값입니다.')],
 '셀 / 온도':[('THERM · 0x1C1','최고/최저 셀 전압(mV), 최고/최저 온도(°C). 1초 주기 송신. 배터리에서 시험값을 변경하면 정류기에 반영됩니다.'),('N/A','측정값 무효를 모의합니다. 실제 온도에 따른 자동 보호는 구현하지 않았습니다.')],
 '제품 정보':[('INFO · 0x221','FW major/minor/patch, 직렬 셀 수, 정격 용량(Ah), 공칭 전압(V). 정류기의 INFO 즉시 조회 요청에 응답합니다.'),('버전 구분','FW 버전과 CAN Protocol 1.2는 별개입니다. 기본 셀 수와 용량은 시험용 초기값입니다.')],
 '보호 / 경보 / 고장':[('ALM · 0x161','Warning / Protection / Fault 각 16비트 영역. 표시된 숫자는 비트 번호입니다. 1초 주기 또는 변경 시 송신.'),('Warning','경보 상태이며 반드시 전원 차단을 의미하지 않습니다.'),('Protection','충전/방전 보호 조건입니다. 만충 예외 및 Indoor 전용 ΔT 조건이 반영됩니다.'),('Fault','센서/보호장치 고장, 셀 편차 등 내부 이상입니다. 접점 3은 규격에 지정된 Fault에만 반응합니다.'),('시험 방법','배터리에서 체크박스로 알람을 주입하고 정류기 표시 및 접점·허가 상태를 확인합니다. 실제 보호 임계값 시험은 별도입니다.')],
@@ -133,6 +137,7 @@ HELP={
 }
 
 def show_help(root,name,sections=None):
+    sections = glossary_sections(sections or [(name, HELP.get(name, []))])
     win=tk.Toplevel(root)
     win.title(name+' | 내용 설명')
     win.geometry('850x680' if sections else '690x580')

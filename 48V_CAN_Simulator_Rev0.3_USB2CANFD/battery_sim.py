@@ -5,8 +5,10 @@ from tkinter import ttk, messagebox, filedialog
 import struct, time, csv, collections
 from slcan_transport import SLCAN, ports
 from can_log import LogPanel
+from battery_help import SECTIONS
 from ui_common import PowerButton, StateCards, flag, contact, mode_value, show_help, LAMP, HEADER, configure_menu_tabs, set_window_icon
 from datetime import datetime
+from single_instance import run_single
 from app_version import APP_VERSION, PROTOCOL_REVISION, PROTOCOL_VERSION
 NODE=1
 BASE={'HB':0x100,'HBR':0x110,'CMD':0x120,'ACK':0x140,'ALM':0x160,'STAT':0x180,'LIM':0x1a0,'THERM':0x1c0,'STATE':0x1e0,'REQ':0x200,'INFO':0x220}
@@ -61,7 +63,7 @@ class App:
         root.protocol('WM_DELETE_WINDOW',self.close)
     def tab(self,name):
         outer=ttk.Frame(self.tabs,padding=(8,3)); self.tabs.add(outer,text=name)
-        toolbar=ttk.Frame(outer); toolbar.pack(fill='x'); ttk.Button(toolbar,text='내용 설명',command=lambda:show_help(self.root,name)).pack(side='right')
+        toolbar=ttk.Frame(outer); toolbar.pack(fill='x'); ttk.Button(toolbar,text='내용 설명',command=lambda:show_help(self.root,name,SECTIONS if name=='운전 / 상태' else None)).pack(side='right')
         f=ttk.Frame(outer,padding=(2,2)); f.pack(fill='both',expand=True); return f
     def record(self,direction,name,data=b'',note=''):
         stamp=datetime.now().strftime('%Y-%m-%d %H:%M:%S.%f')[:-3]; ident=f'0x{BASE[name]+NODE:03X}' if name in BASE else name
@@ -125,7 +127,7 @@ class Battery(App):
         self.power.trace_add('write',self.update_power_button)
         self.update_power_button()
         bar=ttk.LabelFrame(self.main,text='전원 및 운전 조건',padding=10); bar.pack(fill='x'); ttk.Checkbutton(bar,text='배터리 전원 ON',variable=self.power).grid(row=0,column=0,sticky='w'); ttk.Checkbutton(bar,text='CAN 송수신 허용 (장애 주입)',variable=self.link).grid(row=0,column=1,sticky='w'); ttk.Checkbutton(bar,text='Sleep',variable=self.sleep).grid(row=0,column=2); ttk.Checkbutton(bar,text='Sleep 중 CAN 송신',variable=self.sleep_tx).grid(row=0,column=3); ttk.Checkbutton(bar,text='Indoor (ΔT 지원)',variable=self.indoor).grid(row=1,column=0); ttk.Checkbutton(bar,text='로컬 충전 허가',variable=self.local[0]).grid(row=1,column=1); ttk.Checkbutton(bar,text='로컬 방전 허가',variable=self.local[1]).grid(row=1,column=2); ttk.Combobox(bar,textvariable=self.mode,values=MODE[1:4],state='readonly',width=12).grid(row=1,column=3)
-        self.summary=tk.StringVar(); sg=ttk.LabelFrame(self.main,text='운전 상태 / 접점',padding=5); sg.pack(fill='x',pady=5); self.cards=StateCards(sg,rows=[['운전 모드'],['충전 허가','방전 허가'],['HB 연속 수신','CAN 제어'],['접점 1','접점 2','접점 3']]); form=ttk.Frame(self.main); form.pack(fill='both',expand=True)
+        self.summary=tk.StringVar(); sg=ttk.LabelFrame(self.main,text='운전 상태 / 접점',padding=5); sg.pack(fill='x',pady=5); self.cards=StateCards(sg,rows=[['운전 모드'],['충전 허가','방전 허가'],['HB 연속 수신','CAN 제어'],['접점 1','접점 2','접점 3']],category_style=True); form=ttk.Frame(self.main); form.pack(fill='both',expand=True)
         for idx,n in enumerate(FIELDS):
             parent=form if n in ('STAT','LIM') else self.tab('셀 / 온도' if n=='THERM' else '제품 정보'); group=ttk.LabelFrame(parent,text=n,padding=10); group.grid(row=0,column=idx%2 if parent==form else 0,sticky='nsew',padx=5,pady=5); parent.columnconfigure(idx%2 if parent==form else 0,weight=1)
             self.values[n]=[]; self.invalid[n]=[]
@@ -231,4 +233,4 @@ class Battery(App):
         w,p,f,flags,c,mode,*_=self.state(); self.summary.set(f'운전: {MODE[mode]} | 충전 허가: {bool(flags&1)} | 방전 허가: {bool(flags&2)}\n접점 1/2/3: '+ ' / '.join('Close' if c&(1<<i) else 'Open' for i in range(3))+f' | HB 연속 {self.hb_count}/3')
         self.cards.update({'운전 모드':mode_value(MODE[mode]),'충전 허가':flag(flags&1),'방전 허가':flag(flags&2),'HB 연속 수신':(f'{self.hb_count}/3','good' if self.hb_count==3 else 'warn'),'접점 1':contact(c,0) if power and not sleep else ('Open','neutral'),'접점 2':contact(c,1) if power and not sleep else ('Open','neutral'),'접점 3':contact(c,2) if power and not sleep else ('Open','neutral'),'CAN 제어':flag(flags&16,'활성','비활성')})
         self.lamp('전원 OFF' if not power else '통신 끊김' if not self.connected() or not self.hb_count else '오류 / 초기화' if t<self.error_until or not self.ready() else '정상 통신','#64748b' if not power else '#dc2626' if not self.connected() or not self.hb_count else '#d97706' if t<self.error_until or not self.ready() else '#16834a'); self.status.set(f'{self.com.get()} / {self.rate.get()}kbps | Node 1 | TX {self.count["TX"]} / RX {self.count["RX"]} / ERR {self.count["ERR"]} | HB 500ms / timeout 1.5s')
-if __name__=='__main__': Battery(tk.Tk()).run()
+if __name__=='__main__': run_single('battery', Battery)

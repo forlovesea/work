@@ -8,6 +8,7 @@ from can_log import LogPanel
 from ui_common import PowerButton, StateCards, flag, contact, mode_value, show_help, show_action_notice, LAMP, HEADER, configure_menu_tabs, set_window_icon
 from datetime import datetime
 from rectifier_help import SECTIONS
+from single_instance import run_single
 from app_version import APP_VERSION, PROTOCOL_REVISION, PROTOCOL_VERSION
 NODE=1
 BASE={'HB':0x100,'HBR':0x110,'CMD':0x120,'ACK':0x140,'ALM':0x160,'STAT':0x180,'LIM':0x1a0,'THERM':0x1c0,'STATE':0x1e0,'REQ':0x200,'INFO':0x220}
@@ -154,7 +155,7 @@ class Rectifier(App):
             parent=layout if n in ('STAT','LIM') else self.tab('셀 / 온도' if n=='THERM' else '제품 정보'); g=ttk.LabelFrame(parent,text=n,padding=12); g.grid(row=0,column=j%2 if parent==layout else 0,sticky='nsew',padx=5,pady=5); parent.columnconfigure(j%2 if parent==layout else 0,weight=1); self.fields[n]=[]
             for i,(label,unit,*_) in enumerate(FIELDS[n]):
                 v=tk.StringVar(value='—'); self.fields[n].append(v); ttk.Label(g,text=label).grid(row=i,column=0,sticky='w',pady=6); ttk.Label(g,textvariable=v,font=('Malgun Gothic',14,'bold'),foreground='#145b85').grid(row=i,column=1,padx=12,sticky='e'); ttk.Label(g,text=unit).grid(row=i,column=2)
-        g=ttk.LabelFrame(self.main,text='운전 상태 / 접점',padding=10); g.pack(fill='x',pady=6); self.state_text=tk.StringVar(value='수신 대기'); self.cards=StateCards(g,rows=[['운전 모드'],['충전 허가','방전 허가'],['HB 연속 수신','CAN 제어'],['접점 1','접점 2','접점 3']])
+        g=ttk.LabelFrame(self.main,text='운전 상태 / 접점',padding=10); g.pack(fill='x',pady=6); self.state_text=tk.StringVar(value='수신 대기'); self.cards=StateCards(g,rows=[['운전 모드'],['충전 허가','방전 허가'],['HB 연속 수신','CAN 제어'],['접점 1','접점 2','접점 3']],category_style=True)
         alarm=self.tab('보호 / 경보 / 고장'); self.alarm_lamps={}
         for j,(name,labels) in enumerate([('Warning',WARN),('Protection',PROT),('Fault',FAULT)]):
             g=ttk.LabelFrame(alarm,text=name,padding=8); g.grid(row=0,column=j,sticky='nsew',padx=4); alarm.columnconfigure(j,weight=1); self.alarm_lamps[name]=[]
@@ -259,4 +260,4 @@ class Rectifier(App):
         else: text,color='CAN 정상','#16834a'
         self.lamp(text,color); self.status.set(f'{self.com.get()} / {self.rate.get()}kbps | Node 1 | TX {self.count["TX"]} / RX {self.count["RX"]} / ERR {self.count["ERR"]} / RETRY {self.count["RETRY"]} | HB 500ms / 응답 {self.hb_good}/3 / 유실 {self.hb_missed}')
         self.diag.set(f'HBR 0x111 | 연속 {self.hb_good}/3 | RTT {self.hb_rtt if self.hb_rtt is not None else 0:.1f} ms | 유실 {self.hb_missed} | 오류 {self.hb_bad}\n'+ '\n'.join(f'{n:6}  0x{BASE[n]+1:03X}  '+(f'{t-self.stamps[n]:.2f}s since RX | '+('VALID' if live and self.fresh(n) else 'STALE') if n in self.stamps else 'NO DATA') for n in ('STAT','LIM','THERM','STATE','ALM','INFO')))
-if __name__=='__main__': Rectifier(tk.Tk()).run()
+if __name__=='__main__': run_single('rectifier', Rectifier)

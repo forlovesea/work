@@ -105,3 +105,14 @@ GridFix: 모든 상태 카드 행에 공통 3열 그리드 적용. 기존 PopupF
 
 [ControlLayoutFix]
 정류기 CAN 제어 3행 색상 구분 및 공통 열 정렬. INFO 자동 조회 로직은 변경하지 않음.
+
+v1.0.2: 모든 내용 설명 팝업에 약어 영문 원문 및 한글 설명, 약어 사전 목차를 추가했습니다. 배터리 운전 / 상태 가이드도 확장했습니다.
+
+
+v1.0.3: Rectifier Operation / Contact cards retain fixed category background colors in all states; right-hand status values preserve warning, fault and unavailable colors. Battery layout and CAN logic unchanged.
+
+[v1.0.4]
+배터리 운전 상태 / 접점에도 정류기와 동일한 고정 행 색상 및 상태값 색상을 적용.
+정류기와 배터리 각각 중복 실행 방지 (Windows 세션별 named mutex, Linux 사용자별 flock). 서로 다른 프로그램은 동시 실행 가능. 정상 종료 및 강제 종료 시 OS가 잠금 해제. CAN 프로토콜 변경 없음.
+
+[v1.0.5] 공통 약어 사전 HB 영문 표기를 Heartbeat로 통일. 중복 괄호 제거. CAN 통신 및 제어 로직 변경 없음.

@@ -116,3 +116,5 @@ v1.0.3: Rectifier Operation / Contact cards retain fixed category background col
 정류기와 배터리 각각 중복 실행 방지 (Windows 세션별 named mutex, Linux 사용자별 flock). 서로 다른 프로그램은 동시 실행 가능. 정상 종료 및 강제 종료 시 OS가 잠금 해제. CAN 프로토콜 변경 없음.
 
 [v1.0.5] 공통 약어 사전 HB 영문 표기를 Heartbeat로 통일. 중복 괄호 제거. CAN 통신 및 제어 로직 변경 없음.
+
+[v1.0.6] 정류기 통신 진단 / 배터리 접점·장애 주입 다음에 실시간 CAN 통신 상황 탭 추가. 기존 TX/RX 카운터 기반 초당 패킷 수, 1초 갱신, 최근 60초, 탭 이탈 시 타이머 중지, 저장 없음. 기존 프로토콜 및 INFO 조회 정책 변경 없음.

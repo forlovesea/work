@@ -5,6 +5,7 @@ from tkinter import ttk, messagebox, filedialog
 import struct, time, csv, collections
 from slcan_transport import SLCAN, ports
 from can_log import LogPanel
+from realtime_can import TrafficGraph, TAB_NAME
 from battery_help import SECTIONS
 from ui_common import PowerButton, StateCards, flag, contact, mode_value, show_help, LAMP, HEADER, configure_menu_tabs, set_window_icon
 from datetime import datetime
@@ -112,7 +113,7 @@ class App:
     def lamp(self,text,color): self.ind.configure(text='● '+text,bg=HEADER,fg=LAMP.get(color,'#CBD5E1'))
     def clear(self): self.logpanel.clear()
     def save(self): self.logpanel.save()
-    def close(self): self.bus.close(); self.logpanel.close(); self.root.destroy()
+    def close(self): self.traffic_graph.stop(); self.bus.close(); self.logpanel.close(); self.root.destroy()
     def tick(self):
         self.receive(); self.run_cycle(); self.root.after(10,self.tick)
     def run(self): self.root.after(0,self.tick); self.root.mainloop()
@@ -140,6 +141,7 @@ class Battery(App):
                 v=tk.BooleanVar(); self.bits[name].append(v); ttk.Checkbutton(g,text=f'{i:02d} {label}',variable=v).pack(anchor='w',pady=3)
         ttk.Button(a,text='모든 알람 해제 (시험 입력 초기화)',command=lambda:[v.set(False) for vs in self.bits.values() for v in vs]).grid(row=1,column=0,columnspan=3,pady=12)
         e=self.tab('접점 / 장애 주입'); ttk.Checkbutton(e,text='접점 정보 유효',variable=self.valid).pack(anchor='w'); ttk.Checkbutton(e,text='실측 피드백 표시 (가상)',variable=self.feedback).pack(anchor='w'); ttk.Label(e,text='Protocol Minor (0/1: 비호환 시험)').pack(anchor='w'); ttk.Combobox(e,textvariable=self.minor,values=[0,1,2],state='readonly').pack(anchor='w'); ttk.Checkbutton(e,text='HB 요청 수신 무시 (정류기→BMS 장애)',variable=self.hb_rx_drop).pack(anchor='w'); ttk.Checkbutton(e,text='HBR 응답 유실 (BMS→정류기 장애)',variable=self.hbr_drop).pack(anchor='w'); ttk.Checkbutton(e,text='HBR Echo Counter 오류',variable=self.hbr_bad).pack(anchor='w'); ttk.Label(e,text='다음 ACK 유실 횟수 (0~3)').pack(anchor='w'); ttk.Spinbox(e,from_=0,to=3,textvariable=self.drop,width=8).pack(anchor='w'); ttk.Checkbutton(e,text='Busy 응답 강제',variable=self.busy).pack(anchor='w'); ttk.Button(e,text='잘못된 DLC 전송',command=self.bad_frame).pack(anchor='w',pady=8); ttk.Label(e,text='전압/전류 등은 독립 시험 입력값이며 물리 모델로 자동 계산하지 않습니다.').pack(anchor='w')
+        self.traffic_graph = TrafficGraph(self.tabs, self.tab(TAB_NAME), self.count, "배터리")
     def toggle_power(self):
         self.power.set(not self.power.get())
 

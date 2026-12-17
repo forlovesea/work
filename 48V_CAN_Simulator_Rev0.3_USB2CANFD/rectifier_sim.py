@@ -5,6 +5,7 @@ from tkinter import ttk, messagebox, filedialog
 import struct, time, csv, collections
 from slcan_transport import SLCAN, ports
 from can_log import LogPanel
+from realtime_can import TrafficGraph, TAB_NAME
 from ui_common import PowerButton, StateCards, flag, contact, mode_value, show_help, show_action_notice, LAMP, HEADER, configure_menu_tabs, set_window_icon
 from datetime import datetime
 from rectifier_help import SECTIONS
@@ -112,7 +113,7 @@ class App:
     def lamp(self,text,color): self.ind.configure(text='● '+text,bg=HEADER,fg=LAMP.get(color,'#CBD5E1'))
     def clear(self): self.logpanel.clear()
     def save(self): self.logpanel.save()
-    def close(self): self.bus.close(); self.logpanel.close(); self.root.destroy()
+    def close(self): self.traffic_graph.stop(); self.bus.close(); self.logpanel.close(); self.root.destroy()
     def tick(self):
         self.receive(); self.run_cycle(); self.root.after(10,self.tick)
     def run(self): self.root.after(0,self.tick); self.root.mainloop()
@@ -162,6 +163,7 @@ class Rectifier(App):
             for i,label in enumerate(labels):
                 l=tk.Label(g,text=f'● {i:02d} {label}',anchor='w',fg='#64748b',bg='#f1f5f9',padx=5,pady=3); l.pack(fill='x',pady=2); self.alarm_lamps[name].append(l)
         diag=self.tab('통신 진단'); self.diag=tk.StringVar(); ttk.Label(diag,textvariable=self.diag,justify='left',font=('Consolas',12)).pack(anchor='w',pady=8); ttk.Label(diag,text='회색은 마지막 수신 STATE에서 OFF가 확인된 경우입니다. 무응답만으로 OFF를 확정하지 않습니다.',wraplength=900).pack(anchor='w'); ttk.Button(diag,text='잘못된 DLC 전송',command=self.bad_frame).pack(anchor='w',pady=8)
+        self.traffic_graph = TrafficGraph(self.tabs, self.tab(TAB_NAME), self.count, "정류기")
     def local_power_changed(self,*_):
         self.power_btn.set_power(self.local_power.get()); self.reset_transport(); self.last_result.set('요청 대기' if self.local_power.get() else '정류기 전원 OFF: 제어 중지'); self.record('SYS','-',note='정류기 전원 ON' if self.local_power.get() else '정류기 전원 OFF')
     def reset_transport(self):

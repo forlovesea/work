@@ -1964,7 +1964,7 @@ async function loadData() {
 
         renderDevices(data.devices);
         renderInstallationDashboard(data.installation_summary, data.devices);
-        renderModuleMap(data.module_map_records);
+        renderModuleMap(data.module_map_records, data.devices);
         renderInputHistory(data.input_history, data.existing_versions, data.upgrade_versions);
         fillSelect(deviceFilter, data.devices, '전체 장비');
         fillSelect(versionFilter, data.current_versions, '전체 버전');

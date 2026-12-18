@@ -1878,7 +1878,10 @@ h2 {
 @media (max-width: 540px) { .visit-schedule-grid { grid-template-columns: minmax(0, 1fr); } }
 
 .module-map-panel { min-width: 0; padding: 18px; border: 1px solid #d7e5df; border-radius: 20px; background: #fbfdfc; }
-.module-map-heading { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.module-map-heading { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.module-map-heading label { display: flex; align-items: center; gap: 5px; font-size: 12px; }
+.module-map-heading select { width: 125px; min-height: 32px; padding: 4px; font-size: 12px; }
+.module-map-heading > strong { margin-left: auto; }
 .module-map-heading h2 { margin: 0; font-size: 16px; }
 .module-map-heading > strong { font-size: 21px; color: #205c4a; font-variant-numeric: tabular-nums; }
 .module-map-caption, .module-map-message { font-size: 11px; color: #63776f; line-height: 1.6; margin: 8px 0; }

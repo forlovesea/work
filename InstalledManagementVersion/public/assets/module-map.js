@@ -70,8 +70,16 @@ function moduleMapItemSummary(item) {
     return `총 ${format(item.total)}개 (${[...racks, `Rack 외 보관 모듈 수: ${format(item.stored)}대`].join(', ')})`;
 }
 
-function renderModuleMap(records) {
+function renderModuleMap(records, devices) {
     const get = id => document.getElementById(id);
+    const device = get('moduleMapDevice');
+    if (Array.isArray(devices) && Array.isArray(records)) {
+        const selected = device.value;
+        const names = new Set(['Door LCD', ...devices, ...records.map(record => record.device_name)]);
+        device.replaceChildren(new Option('전체', ''), ...[...names].filter(Boolean).map(name => new Option(name, name)));
+        device.value = selected === '' || names.has(selected) ? selected : 'Door LCD';
+    }
+    device.onchange = () => renderModuleMap(records);
     const canvas = get('moduleMapCanvas');
     const details = get('moduleMapDetails');
     const previous = details.dataset.region;
@@ -88,11 +96,12 @@ function renderModuleMap(records) {
         get('moduleMapMessage').textContent = '현황을 불러오지 못했습니다. 새로고침해 주세요.';
         return;
     }
-    const groups = moduleMapData(records);
+    const filtered = device.value ? records.filter(record => record.device_name === device.value) : records;
+    const groups = moduleMapData(filtered);
     const isVisible = group => !hideZero || group.total > 0;
     const format = value => value.toLocaleString('ko-KR');
     get('moduleMapTotal').textContent = `${format([...groups.values()].reduce((sum, group) => sum + group.total, 0))}개`;
-    get('moduleMapMessage').textContent = records.length ? '지역을 누르면 설치장소별 수량과 작업상태를 볼 수 있습니다. 오렌지색 점멸은 작업중인 기록이 있는 지역입니다.' : '등록된 설치 기록이 없습니다.';
+    get('moduleMapMessage').textContent = filtered.length ? '지역을 누르면 설치장소별 수량과 작업상태를 볼 수 있습니다. 오렌지색 점멸은 작업중인 기록이 있는 지역입니다.' : '선택한 장비의 설치 기록이 없습니다.';
     const show = (name, open = true) => {
         const group = groups.get(name);
         details.dataset.region = name;

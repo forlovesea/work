@@ -1,4 +1,4 @@
-"""Run a real loopback Uvicorn server and the CLI, without external services."""
+"""Run a real loopback Uvicorn server and the durable event delivery path."""
 import os
 import hashlib
 import sqlite3
@@ -47,15 +47,19 @@ def main():
                     time.sleep(0.1)
                 else:
                     raise RuntimeError("Server readiness timeout")
-                for arguments in ([], ["--flush-only"]):
-                    subprocess.run([sys.executable, str(ROOT / "windows-app/send_mock_event.py"), *arguments],
-                                   cwd=ROOT, env=env, check=True, timeout=20)
+                sys.path.insert(0, str(ROOT / "windows-app"))
+                from blog_gui.services import Services
+                from blog_gui.storage import Settings, Store
+                config = Settings(server_url=url)
+                services = Services(Store(Path(temporary) / "desktop"))
+                services.record_login(config, "성공")
+                assert services.flush_events(config, env["BLOG_DEVICE_TOKEN"]) == 1
+                assert services.flush_events(config, env["BLOG_DEVICE_TOKEN"]) == 0
                 response = client.get(url + "/api/v1/events", headers={"X-Device-Token": env["BLOG_DEVICE_TOKEN"]})
                 response.raise_for_status()
                 assert len(response.json()) == 1
-                assert response.json()[0]["event_type"] == "MOCK_PUBLISH_SUCCESS"
-                print("PASS: real HTTP server + CLI + persisted event + empty retry")
-                sys.path.insert(0, str(ROOT / "windows-app"))
+                assert response.json()[0]["event_type"] == "NAVER_LOGIN_SUCCESS"
+                print("PASS: real HTTP server + event outbox + persisted event + empty retry")
                 from blog_gui.exports import Publication
                 article = {"id": str(uuid.uuid4()), "created_at": "2026-11-18T00:00:00+00:00",
                            "title": "HTTP smoke", "summary": "Local package", "sections": [],

@@ -1,8 +1,8 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
   <PropertyGroup><OutputType>Exe</OutputType><TargetFramework>net8.0-windows</TargetFramework><UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings><Nullable>enable</Nullable></PropertyGroup>
   <ItemGroup>
     <Compile Include="../Service/*.cs" Exclude="../Service/Program.cs" Link="Service/%(Filename)%(Extension)" />
     <Compile Include="../Client/DarkTheme.cs" Link="Client/DarkTheme.cs" />
-    <Compile Include="../Client/Connection.cs;../Client/FrameCodec.cs;../Client/Desktop.cs;../Client/MonitorInfo.cs;../Client/DiagnosticLog.cs" Link="Client/%(Filename)%(Extension)" />
+    <Compile Include="../Client/FileTransfer.cs;../Client/Connection.cs;../Client/FrameCodec.cs;../Client/SessionReconnect.cs;../Client/Desktop.cs;../Client/MonitorInfo.cs;../Client/DiagnosticLog.cs" Link="Client/%(Filename)%(Extension)" />
   </ItemGroup>
 </Project>

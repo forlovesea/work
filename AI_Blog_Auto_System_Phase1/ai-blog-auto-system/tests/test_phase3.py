@@ -10,15 +10,18 @@ from pathlib import Path
 from xml.etree import ElementTree as ET
 
 import pytest
+import httpx
 from PIL import Image
 from PySide6.QtCore import QUrl
 from PySide6.QtGui import QTextDocument
 from PySide6.QtWidgets import QApplication, QFileDialog
 
 from test_phase2 import store, window, click
+from ai_fixture import handler as ai_handler
 from blog_gui.exports import Publication, cf_html, import_image, atomic_write
 from blog_gui.clipboard import CF_HTML_MIME, mime_data
 from blog_gui.services import ServiceError, Services
+from blog_gui.storage import Settings
 
 
 @pytest.fixture(scope="session", autouse=True)
@@ -45,7 +48,8 @@ class ImageParser(HTMLParser):
 
 @pytest.fixture
 def article(store, tmp_path):
-    result = Services(store).write_article(store.settings(), "", "한글 출력 테스트 🌿")
+    service = Services(store, lambda: httpx.Client(transport=httpx.MockTransport(ai_handler)))
+    result = service.write_article(Settings(), "test-api-key", "한글 출력 테스트 🌿")
     result["sections"] = [{"heading": "첫 번째 문단", "body": "첫 번째 본문"}, {"heading": "두 번째 문단", "body": "두 번째 본문"}]
     result["images"] = []
     for index, color in enumerate(["red", "green", "blue", "yellow"]):
@@ -188,7 +192,7 @@ def test_output_buttons_persist_order_and_export(qtbot, window, article, tmp_pat
     monkeypatch.setattr(QFileDialog, "getOpenFileNames", lambda *a: ([selected_path], ""))
     click(qtbot, window, "add_image_files")
     assert len(window.article["images"]) == 4
-    window.image = {"path": selected_path, "disclosure": "Mock 테스트 이미지", "prompt": "최신 이미지"}
+    window.image = {"path": selected_path, "disclosure": "사용자 제공 테스트 이미지", "prompt": "최신 이미지"}
     click(qtbot, window, "add_latest_image")
     assert len(window.article["images"]) == 5
     saved = window.store.articles()[0]

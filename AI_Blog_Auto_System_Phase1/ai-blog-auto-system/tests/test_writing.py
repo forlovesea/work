@@ -24,7 +24,7 @@ def test_review_detects_short_duplicate_and_long_paragraphs():
     review = review_draft(content, [])
     assert review["body_characters"] == len(content["sections"][0]["body"].strip())
     assert len(review["warnings"]) == 5
-    assert "Mock" in review_label({"mock": True})
+    assert review_label(draft()).startswith("초안 점검")
 
 
 @pytest.mark.parametrize("provider", ["openai", "chatgpt"])
@@ -41,7 +41,7 @@ def test_writer_policy_shared_cached_and_review_saved(tmp_path, provider, monkey
     store = Store(tmp_path)
     service = Services(store, lambda: httpx.Client(transport=httpx.MockTransport(handler)))
     monkeypatch.setattr(service.chatgpt, "respond", lambda model, instructions, prompt: result(instructions, prompt))
-    config = Settings(mock=False, writer_provider=provider, chatgpt_model="test")
+    config = Settings(writer_provider=provider, chatgpt_model="test")
     sources = [{"title": "자료", "url": "https://example.com", "summary": "요약", "published": "2026-11-27", "private_extra": "omit"}]
     article = service.write_article(config, "test", "주제", sources)
     again = service.write_article(config, "test", "주제", sources)
@@ -88,3 +88,44 @@ def test_invalid_brief_not_saved(tmp_path, kwargs):
     with pytest.raises(ServiceError):
         service.write_article(Settings(), "", "주제", **kwargs)
     assert service.store.articles() == []
+
+
+def test_selected_news_magazine_uses_plus_without_api_or_stale_notes(tmp_path, monkeypatch):
+    from types import SimpleNamespace
+    from blog_gui.window import MainWindow
+
+    service = Services(Store(tmp_path))
+    calls = []
+    def respond(model, instructions, prompt):
+        calls.append(json.loads(prompt))
+        return {"status": "completed", "output": [{"content": [
+            {"type": "output_text", "text": json.dumps(draft())}]}]}
+    monkeypatch.setattr(service.chatgpt, "respond", respond)
+    source = {"title": "선택한 뉴스 제목", "url": "https://example.com/news", "summary": "언론사별 랭킹 1위"}
+    articles = []
+    window = SimpleNamespace(
+        config=Settings(writer_provider="chatgpt", chatgpt_model="test"),
+        source=source, services=service, selected_news=lambda: source,
+        writing_profile=SimpleNamespace(findData=lambda key: 0, setCurrentIndex=lambda i: None),
+        topic=SimpleNamespace(setText=lambda text: None),
+        source_label=SimpleNamespace(setText=lambda text: None),
+        source_summary=SimpleNamespace(setPlainText=lambda text: None),
+        review_source=SimpleNamespace(setChecked=lambda checked: None),
+        author_notes=SimpleNamespace(clear=lambda: None, setPlainText=lambda text: None),
+        nav=SimpleNamespace(setCurrentRow=lambda row: None),
+        free_photos=SimpleNamespace(isChecked=lambda: False),
+        writer_status=SimpleNamespace(setText=lambda text: None),
+        run_task=lambda name, work, done, failed=None: done(work()), display_article=articles.append,
+    )
+    monkeypatch.setattr(service, "news_brief", lambda selected: "자동 기사 발췌 자료")
+    window.use_news = lambda **kwargs: MainWindow.use_news(window, **kwargs)
+    MainWindow.write_news_magazine(window)
+    assert calls[0]["topic"] == source["title"]
+    assert calls[0]["sources"][0]["url"] == source["url"]
+    assert calls[0]["writing_profile"] == "news_magazine"
+    assert calls[0]["author_notes"] == "자동 기사 발췌 자료"
+    assert articles[0]["writing_profile"] == "news_magazine"
+    window.config.writer_provider = "openai"
+    with pytest.raises(ValueError, match="ChatGPT 구독"):
+        MainWindow.write_news_magazine(window)
+    assert len(calls) == 1

@@ -13,8 +13,11 @@ import sys
 import tempfile
 import threading
 import time
+import uuid
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
+
+from PIL import Image
 
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "windows-app"))
@@ -25,6 +28,7 @@ from app.main import create_app
 from blog_gui.services import Services
 from blog_gui.storage import Store, Settings
 from blog_gui.manual import ManualHandoff
+from blog_gui.exports import import_image
 
 
 def main():
@@ -61,11 +65,21 @@ def main():
             services = Services(Store(directory / "desktop"))
             services.record_login(settings, "성공")
             services.record_login(settings, "만료")
-            article = services.write_article(settings, "", "통합 콘텐츠 전달 시험")
-            article["images"] = []
-            for caption in ("image-first", "image-second", "image-third"):
-                image = services.generate_image(settings, "", caption)
-                article["images"].append({**image, "id": caption, "caption": caption})
+            article = {
+                "id": str(uuid.uuid4()),
+                "created_at": now[0].isoformat(),
+                "title": "통합 콘텐츠 전달 시험",
+                "summary": "수동 발행 패키지 통합 검증",
+                "sections": [{"heading": "검증 내용", "body": "외부 AI API를 호출하지 않는 통합 테스트입니다."}],
+                "tags": ["통합 테스트"],
+                "seo_keywords": ["콘텐츠 전달"],
+                "sources": [],
+                "images": [],
+            }
+            for index, caption in enumerate(("image-first", "image-second", "image-third")):
+                source_image = directory / f"{index}.png"
+                Image.new("RGB", (8, 8), ("red", "green", "blue")[index]).save(source_image)
+                article["images"].append(import_image(source_image, directory, caption, "통합 테스트 이미지"))
             handoff = ManualHandoff(services)
             path = handoff.prepare(settings, article, failed=True)
             # Real refused TCP connection, then recovery to the actual local server.
@@ -75,7 +89,7 @@ def main():
             settings.server_url = "http://127.0.0.1:" + str(blocked.getsockname()[1])
             try:
                 try:
-                    services.send_mock(settings, token, flush_only=True)
+                    services.flush_events(settings, token)
                     raise AssertionError("Offline delivery unexpectedly succeeded")
                 except httpx.ConnectError:
                     pass
@@ -89,10 +103,10 @@ def main():
                 settings.server_url = original_origin
             services = Services(Store(directory / "desktop"))
             handoff = ManualHandoff(services)
-            assert services.send_mock(settings, token, flush_only=True) > 0
+            assert services.flush_events(settings, token) > 0
             metadata = handoff.retry(settings, token)[0]
             assert handoff.upload(settings, token, path)["new"] is False
-            assert services.send_mock(settings, token, flush_only=True) == 0
+            assert services.flush_events(settings, token) == 0
             passed("Windows TCP outage/restart recovery + login/failure events + automatic ZIP + idempotent HTTP upload")
             with httpx.Client(base_url=origin, headers=auth) as client:
                 code = client.post("/api/v1/pairing/codes").json()["code"]

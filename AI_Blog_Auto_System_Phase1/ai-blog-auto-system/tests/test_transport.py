@@ -6,7 +6,7 @@ import httpx
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "windows-app"))
-from send_mock_event import validate_url
+from event_outbox import validate_url
 from blog_gui.services import Services, ServiceError, safe_error
 from blog_gui.storage import Settings, Store
 

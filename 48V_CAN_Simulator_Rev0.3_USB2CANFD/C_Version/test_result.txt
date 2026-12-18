@@ -1,0 +1,5 @@
+64-bit native GCC build: PASS
+JSON save/reload: PASS
+PTY HB/HBR, INFO auto read, charge ACK/state, timeout/recovery: PASS
+32-bit: not built (missing multilib libc headers)
+Physical USB2CANFD, ARM, Ubuntu 20.04: not tested

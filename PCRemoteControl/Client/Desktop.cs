@@ -1,4 +1,4 @@
-using System.Runtime.InteropServices;
+﻿using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.ComponentModel;
 using System.Text;
@@ -10,7 +10,10 @@ static class Desktop
     [StructLayout(LayoutKind.Sequential)] struct KeyInput { public ushort key, scan; public uint flags, time; public UIntPtr extra; }
     [StructLayout(LayoutKind.Explicit)] struct InputUnion { [FieldOffset(0)] public MouseInput mouse; [FieldOffset(0)] public KeyInput key; }
     [StructLayout(LayoutKind.Sequential)] struct Input { public uint type; public InputUnion value; }
+    [StructLayout(LayoutKind.Sequential)] struct CursorInfo { public uint Size, Flags; public IntPtr Cursor; public Point Position; }
     [DllImport("user32.dll", SetLastError = true)] static extern uint SendInput(uint count, Input[] inputs, int size);
+    [DllImport("user32.dll", SetLastError = true)] static extern bool GetCursorInfo(ref CursorInfo info);
+    [DllImport("user32.dll")] static extern IntPtr LoadCursor(IntPtr instance, IntPtr cursorName);
     [DllImport("user32.dll", SetLastError = true)] static extern IntPtr GetDC(IntPtr hwnd);
     [DllImport("user32.dll")] static extern int ReleaseDC(IntPtr hwnd, IntPtr dc);
     [DllImport("gdi32.dll", SetLastError = true)] static extern bool BitBlt(IntPtr destination, int x, int y, int width, int height, IntPtr source, int sourceX, int sourceY, uint operation);
@@ -19,8 +22,64 @@ static class Desktop
     [DllImport("user32.dll", CharSet = CharSet.Unicode, SetLastError = true)] static extern bool GetUserObjectInformation(IntPtr handle, int index, StringBuilder name, int bytes, out int required);
     [DllImport("user32.dll")] static extern IntPtr GetThreadDesktop(uint threadId);
     [DllImport("kernel32.dll")] static extern uint GetCurrentThreadId();
+    [DllImport("user32.dll", SetLastError = true)] static extern bool LockWorkStation();
+    [DllImport("wtsapi32.dll", CharSet = CharSet.Unicode, SetLastError = true)]
+    static extern bool WTSQuerySessionInformation(IntPtr server, int session, int infoClass, out IntPtr buffer, out uint bytes);
+    [DllImport("wtsapi32.dll")] static extern void WTSFreeMemory(IntPtr buffer);
+    // WTSINFOEXW prefix: Level, 8-byte-aligned union, SessionId, State, Flags.
+    // The full union contains LARGE_INTEGER fields; use native alignment, not a packed prefix.
+    [StructLayout(LayoutKind.Explicit, Size = 24)]
+    struct SessionInfo
+    {
+        [FieldOffset(0)] public uint Level;
+        [FieldOffset(8)] public uint SessionId;
+        [FieldOffset(12)] public int State;
+        [FieldOffset(16)] public int Flags;
+    }
+    public static bool IsLocked()
+    {
+        int session = System.Diagnostics.Process.GetCurrentProcess().SessionId;
+        if (!WTSQuerySessionInformation(IntPtr.Zero, session, 25, out var buffer, out uint bytes))
+            throw new Win32Exception(Marshal.GetLastWin32Error(), "TARGET 잠금 상태 확인 실패");
+        try
+        {
+            if (bytes < Marshal.SizeOf<SessionInfo>()) throw new IOException("Invalid WTS session information.");
+            var info = Marshal.PtrToStructure<SessionInfo>(buffer);
+            if (info.Level != 1 || info.SessionId != session || info.Flags is not (0 or 1))
+                throw new IOException("TARGET 잠금 상태를 확인할 수 없습니다.");
+            return info.Flags == 0;
+        }
+        finally { WTSFreeMemory(buffer); }
+    }
+    public static void Lock()
+    {
+        Release();
+        if (IsLocked()) return;
+        if (!LockWorkStation()) throw new Win32Exception(Marshal.GetLastWin32Error(), "TARGET 잠금 요청 실패");
+        // LockWorkStation is asynchronous. UAC also switches desktops, so verify
+        // the session's actual lock state before removing the privacy cover.
+        long until = Environment.TickCount64 + 3000;
+        while (!IsLocked() && Environment.TickCount64 < until) Thread.Sleep(50);
+        if (!IsLocked()) throw new IOException("TARGET 잠금 확인 시간 초과");
+    }
     static readonly HashSet<int> keys = new();
     static readonly HashSet<string> buttons = new();
+    static readonly IntPtr sizeNwse = LoadCursor(IntPtr.Zero, new IntPtr(32642));
+    static readonly IntPtr sizeNesw = LoadCursor(IntPtr.Zero, new IntPtr(32643));
+    static readonly IntPtr sizeWe = LoadCursor(IntPtr.Zero, new IntPtr(32644));
+    static readonly IntPtr sizeNs = LoadCursor(IntPtr.Zero, new IntPtr(32645));
+
+    static string CursorShape(Rectangle bounds)
+    {
+        var info = new CursorInfo { Size = (uint)Marshal.SizeOf<CursorInfo>() };
+        if (!GetCursorInfo(ref info) || (info.Flags & 1) == 0 || !bounds.Contains(info.Position)) return "arrow";
+        if (info.Cursor == sizeNwse) return "size_nwse";
+        if (info.Cursor == sizeNesw) return "size_nesw";
+        if (info.Cursor == sizeWe) return "size_we";
+        if (info.Cursor == sizeNs) return "size_ns";
+        return "arrow";
+    }
+
     static void Send(Input input)
     {
         if (SendInput(1, new[] { input }, Marshal.SizeOf<Input>()) != 1)
@@ -38,6 +97,17 @@ static class Desktop
     {
         string? action = m.GetProperty("action").GetString();
         if (action == "release") { Release(); return; }
+        if (action == "capture_shortcut")
+        {
+            Release();
+            CaptureShortcut.Send(m.GetProperty("shortcut").GetString() ?? "", (code, down) =>
+            {
+                if (down) keys.Add(code);
+                Key(code, down);
+                if (!down) keys.Remove(code);
+            });
+            return;
+        }
         if (action == "key")
         {
             int code = m.GetProperty("key").GetInt32();
@@ -66,7 +136,7 @@ static class Desktop
     public static CapturedFrame Capture(Rectangle bounds)
     {
         using var original = CaptureBitmap(bounds);
-        return FrameCodec.Encode(original);
+        return FrameCodec.Encode(original, CursorShape(bounds));
     }
     public static RawVideoFrame CaptureVideo(Rectangle bounds)
     {

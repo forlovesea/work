@@ -5,6 +5,8 @@ using System.Windows.Forms;
 
 namespace PCRemoteControl;
 
+internal enum AppButtonVariant { Secondary, Primary, Danger }
+
 internal static class DarkTheme
 {
     public static readonly Color Ink = Color.FromArgb(204, 204, 204);
@@ -13,9 +15,13 @@ internal static class DarkTheme
     public static readonly Color Surface = Color.FromArgb(32, 32, 32);
     public static readonly Color Input = Color.FromArgb(43, 43, 43);
     public static readonly Color Border = Color.FromArgb(60, 60, 60);
-    public static readonly Color Accent = Color.FromArgb(0, 120, 212);
+    public static readonly Color Accent = Color.FromArgb(24, 126, 220);
     public static readonly Color Selection = Color.FromArgb(4, 57, 94);
     public static readonly Color Muted = Color.FromArgb(145, 145, 145);
+    public static readonly Color ButtonSurface = Color.FromArgb(47, 56, 68);
+    public static readonly Color ButtonHover = Color.FromArgb(62, 75, 91);
+    public static readonly Color ButtonPressed = Color.FromArgb(35, 44, 55);
+    public static readonly Color Danger = Color.FromArgb(169, 53, 62);
 
     [DllImport("dwmapi.dll")]
     static extern int DwmSetWindowAttribute(IntPtr hwnd, int attribute, ref int value, int size);
@@ -46,17 +52,24 @@ internal static class DarkTheme
             c.ForeColor = Ink;
             if (c is Button b)
             {
-                b.Padding = new Padding(10, 2, 10, 2);
-                b.Margin = new Padding(3);
-                b.MinimumSize = new Size(76, 30);
-                b.Font = new Font(root.Font.FontFamily, 9f, FontStyle.Regular);
+                b.Padding = new Padding(12, 4, 12, 4);
+                b.Margin = new Padding(4);
+                b.MinimumSize = new Size(84, 36);
+                b.Font = new Font(root.Font.FontFamily, 9.5f, FontStyle.Bold);
                 b.FlatStyle = FlatStyle.Flat;
-                b.FlatAppearance.BorderColor = Border;
-                b.FlatAppearance.MouseOverBackColor = Color.FromArgb(55, 55, 55);
-                b.FlatAppearance.MouseDownBackColor = Selection;
+                b.FlatAppearance.BorderColor = ButtonSurface;
+                b.FlatAppearance.MouseOverBackColor = ButtonHover;
+                b.FlatAppearance.MouseDownBackColor = ButtonPressed;
                 b.UseVisualStyleBackColor = false;
-                b.BackColor = b.Text is "서버 연결" or "원격접속" or "인증 후 연결" or "확인" or "감시 시작" ? Accent : Color.FromArgb(36, 36, 36);
-                if (b.BackColor == Accent) b.ForeColor = Color.White;
+                b.BackColor = b is AppButton appButton
+                    ? appButton.Variant switch
+                    {
+                        AppButtonVariant.Primary => Accent,
+                        AppButtonVariant.Danger => Danger,
+                        _ => ButtonSurface
+                    }
+                    : ButtonSurface;
+                b.ForeColor = Color.White;
             }
             else if (c is TextBox t) { t.BorderStyle = BorderStyle.FixedSingle; t.BackColor = Input; }
             else if (c is ComboBox box) { box.FlatStyle = FlatStyle.Flat; box.BackColor = Input; }
@@ -87,6 +100,7 @@ internal static class DarkTheme
 internal sealed class AppButton : Button
 {
     bool hovered, pressed;
+    public AppButtonVariant Variant { get; set; } = AppButtonVariant.Secondary;
     public AppButton()
     {
         FlatStyle = FlatStyle.Flat;
@@ -112,14 +126,18 @@ internal sealed class AppButton : Button
         if (Width < 4 || Height < 4) return;
         float scale = DeviceDpi / 96f;
         var rect = new Rectangle(1, 1, Width - 3, Height - 3);
-        bool primary = BackColor == DarkTheme.Accent;
+        bool primary = Variant == AppButtonVariant.Primary;
+        bool danger = Variant == AppButtonVariant.Danger;
         Color fill = !Enabled ? Color.FromArgb(29, 29, 29)
-            : pressed ? (primary ? Color.FromArgb(0, 92, 165) : Color.FromArgb(30, 30, 30))
-            : hovered ? (primary ? Color.FromArgb(20, 132, 220) : Color.FromArgb(45, 45, 45)) : BackColor;
+            : pressed ? (primary ? Color.FromArgb(13, 91, 158) : danger ? Color.FromArgb(128, 39, 47) : DarkTheme.ButtonPressed)
+            : hovered ? (primary ? Color.FromArgb(45, 145, 232) : danger ? Color.FromArgb(196, 67, 76) : DarkTheme.ButtonHover)
+            : BackColor;
         bool focus = Focused && ShowFocusCues;
-        Color outline = focus ? Color.FromArgb(117, 190, 255) : primary ? fill
-            : hovered && Enabled ? Color.FromArgb(80, 80, 80) : Color.FromArgb(54, 54, 54);
-        float diameter = Math.Min(10 * scale, Math.Min(rect.Width, rect.Height));
+        Color outline = focus ? Color.FromArgb(159, 207, 255)
+            : primary ? Color.FromArgb(84, 166, 242)
+            : danger ? Color.FromArgb(208, 104, 111)
+            : hovered && Enabled ? Color.FromArgb(105, 124, 146) : Color.FromArgb(76, 90, 108);
+        float diameter = Math.Min(9 * scale, Math.Min(rect.Width, rect.Height));
         using var path = new GraphicsPath();
         path.AddArc(rect.Left, rect.Top, diameter, diameter, 180, 90);
         path.AddArc(rect.Right - diameter, rect.Top, diameter, diameter, 270, 90);

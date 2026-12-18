@@ -3,6 +3,7 @@ import base64
 import hashlib
 import json
 import os
+import re
 import secrets
 import threading
 import time
@@ -27,6 +28,33 @@ _LOCK = threading.RLock()
 
 class ChatGPTError(Exception):
     pass
+
+
+def generation_error(event):
+    """Report structured error codes only; never echo server messages or input."""
+    response = event.get("response") or {}
+    error = response.get("error") or event.get("error") or event
+    details = response.get("incomplete_details") or {}
+    code = details.get("reason") or error.get("code") or error.get("type") or "unknown"
+    if not isinstance(code, str) or not re.fullmatch(r"[a-z][a-z0-9_]{0,63}", code):
+        code = "unknown"
+    hints = {
+        "insufficient_quota": "구독 사용량과 앱 한도를 확인하세요. API 결제로 전환하지 않습니다.",
+        "rate_limit_exceeded": "요청 한도에 도달했습니다. 잠시 후 다시 시도하고 구독 사용량을 확인하세요.",
+        "usage_limit_reached": "구독 사용량과 앱 한도를 확인하고 한도 회복 후 재시도하세요.",
+        "model_not_found": "설정에서 모델을 다시 불러오고 사용 가능한 모델을 선택한 뒤 저장하세요.",
+        "unsupported_parameter": "선택 모델이 요청 옵션을 지원하지 않습니다. 모델명과 이 오류 코드를 알려주세요.",
+        "invalid_request_error": "모델 또는 요청 형식이 거부되었습니다. 모델명과 이 오류 코드를 알려주세요.",
+        "context_length_exceeded": "참고 자료를 줄인 뒤 다시 생성하세요.",
+        "max_output_tokens": "출력 길이 제한으로 글이 중단되었습니다. 더 짧은 주제나 다른 제공 모델로 시도하세요.",
+        "content_filter": "콘텐츠 제한으로 생성이 중단되었습니다. 입력 주제를 검토하세요.",
+        "server_error": "서비스 처리 오류입니다. 잠시 후 다시 시도하세요.",
+    }
+    hint = hints.get(code, "모델명과 이 오류 코드를 알려주세요. 이 오류만으로 사용량 초과라고 판단할 수 없습니다.")
+    param = error.get("param")
+    if param in {"model", "input", "instructions", "text", "text.format", "text.format.type", "reasoning", "reasoning.effort", "stream", "store"}:
+        hint += f" 거부된 항목: {param}."
+    return ChatGPTError(f"ChatGPT 글 생성 실패 [{code}]: {hint}")
 
 
 def network_errors(method):
@@ -189,10 +217,27 @@ class ChatGPT:
             claims = jwt.decode(tokens["id_token"], jwt.PyJWK.from_dict(key).key,
                                 algorithms=["RS256"], issuer=AUTH, audience=issued,
                                 options={"require": ["exp", "iat", "sub", "nonce"]}, leeway=5)
-            if claims["nonce"] != nonce or not claims["sub"] or (previous and claims["sub"] != previous["subject"]):
-                raise ValueError()
-        except Exception:
-            raise ChatGPTError("ChatGPT 로그인 서명 또는 계정 검증에 실패했습니다.") from None
+            if claims["nonce"] != nonce:
+                raise ChatGPTError("ChatGPT 로그인 검증 실패 [NONCE]: 로그인 요청과 응답이 다릅니다. 이전 로그인 창을 닫고 다시 로그인하세요.")
+            if not claims["sub"] or (previous and claims["sub"] != previous["subject"]):
+                raise ChatGPTError("ChatGPT 로그인 검증 실패 [ACCOUNT]: 선택한 계정과 로그인 계정이 다릅니다. 새 ChatGPT 계정 연결을 선택해 로그인하세요.")
+        except ChatGPTError:
+            raise
+        except (jwt.ExpiredSignatureError, jwt.ImmatureSignatureError):
+            raise ChatGPTError("ChatGPT 로그인 검증 실패 [TIME]: 인증 시간 검증에 실패했습니다. Windows 날짜 및 시간에서 자동 시간 설정과 지금 동기화를 실행한 뒤 다시 로그인하세요.") from None
+        except jwt.InvalidIssuerError:
+            raise ChatGPTError("ChatGPT 로그인 검증 실패 [ISSUER]: 인증 발급자가 예상과 다릅니다. 프로그램 인증 연동 점검이 필요합니다.") from None
+        except jwt.InvalidAudienceError:
+            raise ChatGPTError("ChatGPT 로그인 검증 실패 [AUDIENCE]: 이 프로그램에 발급된 인증인지 확인하지 못했습니다. 새 ChatGPT 계정 연결로 재시도하세요.") from None
+        except jwt.InvalidSignatureError:
+            raise ChatGPTError("ChatGPT 로그인 검증 실패 [SIGNATURE]: 인증 서명이 올바르지 않습니다. 다시 로그인하고 반복되면 프로그램 점검을 요청하세요.") from None
+        except jwt.MissingRequiredClaimError:
+            raise ChatGPTError("ChatGPT 로그인 검증 실패 [CLAIMS]: 필수 인증 정보가 누락되었습니다. 프로그램 인증 연동 점검이 필요합니다.") from None
+        except StopIteration:
+            raise ChatGPTError("ChatGPT 로그인 검증 실패 [SIGNING_KEY]: 인증 서명에 맞는 공개 키를 찾지 못했습니다. 잠시 후 다시 로그인하세요.") from None
+        except Exception as exc:
+            # Expose only the exception type, never tokens, claims or response text.
+            raise ChatGPTError(f"ChatGPT 로그인 검증 실패 [FORMAT:{type(exc).__name__}]: 인증 응답 또는 암호화 구성 점검이 필요합니다.") from None
         self.validate_tokens(tokens)
         account = {**tokens, "subject": claims["sub"], "email": claims.get("email", "ChatGPT"),
                    "expires_at": time.time() + float(tokens["expires_in"])}
@@ -250,8 +295,7 @@ class ChatGPT:
             with client.stream("POST", API + "/responses", headers={"Authorization": "Bearer " + token},
                                json={"model": model, "instructions": instructions,
                                      "input": [{"role": "user", "content": prompt}],
-                                     "store": False, "stream": True,
-                                     "text": {"format": {"type": "json_object"}}}) as response:
+                                     "store": False, "stream": True}) as response:
                 if not response.is_success:
                     response.read()
                     self.check(response)
@@ -265,7 +309,7 @@ class ChatGPT:
                     if event.get("type") == "response.completed":
                         return event["response"]
                     if event.get("type") in {"error", "response.failed", "response.incomplete"}:
-                        raise ChatGPTError("ChatGPT 글 생성이 완료되지 않았습니다. 사용량과 모델을 확인하세요.")
+                        raise generation_error(event)
         raise ChatGPTError("ChatGPT 응답이 중간에 끊겼습니다. 완성된 글은 저장하지 않았습니다.")
 
     def logout(self):

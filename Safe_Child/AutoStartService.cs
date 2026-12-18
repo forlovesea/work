@@ -27,7 +27,8 @@ internal static class AutoStartService
     {
         using var identity = WindowsIdentity.GetCurrent();
         var sid = identity.User?.Value ?? throw new InvalidOperationException("Windows 계정을 확인할 수 없습니다.");
-        var executable = Path.Combine(AppContext.BaseDirectory, "SafeChild.exe");
+        var executable = Path.Combine(AppContext.BaseDirectory, "SafeChild.Launcher.exe");
+        if (!File.Exists(executable)) executable = Path.Combine(AppContext.BaseDirectory, "SafeChild.exe");
         if (enable && !File.Exists(executable)) throw new FileNotFoundException("자동 실행할 프로그램을 찾을 수 없습니다.", executable);
         var info = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe"))
         {

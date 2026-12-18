@@ -2031,6 +2031,10 @@ function formatActivityTime(value) {
 }
 
 function createActivityCard(activity) {
+    const details = activity.details ?? {};
+    const siteName = details.record?.site_name?.trim() || '설치장소 미입력';
+    const deviceName = details.record?.device_name?.trim() || '장비명 미입력';
+    const displaySummary = `[${siteName} > ${deviceName}] ${activity.summary}`;
     const labels = {
         create: '등록',
         update: '수정',
@@ -2044,6 +2048,13 @@ function createActivityCard(activity) {
     time.dateTime = `${activity.occurred_at.replace(' ', 'T')}Z`;
     time.textContent = formatActivityTime(activity.occurred_at);
 
+    const metadata = document.createElement('div');
+    metadata.className = 'activity-metadata';
+    const ip = document.createElement('div');
+    ip.className = 'activity-ip';
+    ip.textContent = `IP: ${details.ip_address || '기록 없음'}`;
+    metadata.append(time, ip);
+
     const content = document.createElement('div');
     content.className = 'activity-content';
     const titleRow = document.createElement('div');
@@ -2053,13 +2064,13 @@ function createActivityCard(activity) {
     badge.textContent = labels[activity.action] ?? '작업';
     const summary = document.createElement('strong');
     summary.className = 'activity-summary';
-    summary.textContent = activity.summary;
+    summary.textContent = displaySummary;
     titleRow.append(badge, summary);
     if (canDeleteActivity) {
         const select = document.createElement('input');
         select.type = 'checkbox';
         select.className = 'activity-selection record-selection';
-        select.setAttribute('aria-label', `${activity.summary} 작업이력 선택`);
+        select.setAttribute('aria-label', `${displaySummary} 작업이력 선택`);
         select.addEventListener('change', () => {
             if (select.checked) selectedActivityIds.add(activity.id);
             else selectedActivityIds.delete(activity.id);
@@ -2069,7 +2080,6 @@ function createActivityCard(activity) {
     }
     content.append(titleRow);
 
-    const details = activity.details ?? {};
     const detailLines = [];
     if (activity.action === 'update' && details.changes) {
         for (const [field, change] of Object.entries(details.changes)) {
@@ -2090,7 +2100,7 @@ function createActivityCard(activity) {
         }
         content.append(detailList);
     }
-    article.append(time, content);
+    article.append(metadata, content);
     return article;
 }
 

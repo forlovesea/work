@@ -1,16 +1,18 @@
-# 로그인·잠금 화면용 TARGET 서비스 (v0.3.1)
+# 로그인·잠금 화면용 TARGET 서비스 (v0.4.1)
+
+v0.4.1 배포 파일은 `release/v0.4.1/PCRemoteControl.Target-v0.4.1.exe`입니다. 이번 내부망 접속 IP 옵션은 일반 HOST/TARGET 앱에 추가되었습니다. 이미 연결된 TARGET 서비스와 Relay는 이번 기능을 위해 업데이트할 필요가 없습니다. 아래 v0.4.0 설치 절차는 v0.4.1에도 동일하게 적용됩니다.
 
 ## EXE 하나로 설치·실행
 
-사내 PC에 `release/v0.3.1/PCRemoteControl.Target-v0.3.1.exe` **한 개만** 복사하고 더블클릭합니다. Windows 관리자 권한 요청을 허용하면 서비스 관리 화면이 열립니다. Relay 주소·포트·TARGET 이름을 확인하고 **설치 / 설정 저장 후 시작**을 누르세요. PowerShell 창이나 명령 입력, 별도 PS1 파일이 필요 없습니다.
+사내 PC에 `release/v0.4.0/PCRemoteControl.Target-v0.4.0.exe` **한 개만** 복사하고 더블클릭합니다. Windows 관리자 권한 요청을 허용하면 서비스 관리 화면이 열립니다. Relay 주소·포트·TARGET 이름을 확인하고 **설치 / 설정 저장 후 시작**을 누르세요. PowerShell 창이나 명령 입력, 별도 PS1 파일이 필요 없습니다.
 
-설치 후 Windows가 부팅할 때 서비스를 자동으로 실행합니다. 관리 창을 닫아도 원격 연결은 유지되며 매일 EXE를 실행할 필요가 없습니다. 같은 EXE를 다시 열어 시작·중지·제거를 할 수 있습니다. 관리 창을 열 때는 관리자 권한 요청이 표시됩니다. 제거는 서비스만 제거하고 설정·기기 키는 보존합니다.
+설치 후 Windows가 부팅할 때 서비스를 자동으로 실행합니다. 관리 창을 닫아도 원격 연결은 유지되며 매일 EXE를 실행할 필요가 없습니다. 같은 EXE를 다시 열어 시작·중지·제거를 할 수 있지만, 관리 창은 한 번에 하나만 실행됩니다. 관리 창을 열 때는 관리자 권한 요청이 표시됩니다. 제거는 서비스만 제거하고 설정·기기 키는 보존합니다.
 
 최초 설치 후 관리 화면의 **서버 등록 정보 복사** 버튼으로 기기 ID/키 해시 JSON을 복사해 아래 2번 절차대로 Relay에 등록합니다. 이미 등록된 v0.3.0 설치는 기존 기기 ID와 키를 유지합니다. 새 EXE에서 설치 버튼을 누르면 바이너리를 갱신하고 설정 저장 후 시작합니다. HOST 앱은 기존 v0.3.0을 계속 사용하며, 이번 관리 UI 변경 때문에 Relay 코드를 다시 바꿀 필요는 없습니다.
 
 설치 작업은 EXE에 내장한 스크립트를 관리자만 접근할 수 있는 임시 폴더에서 창 없이 실행합니다. 별도 스크립트 배포나 시스템 실행 정책의 영구 변경은 없습니다. 수동 설치 스크립트는 개발/관리자용으로 아래에 남겨 둡니다.
 
-단일 TARGET EXE 빌드: `powershell -NoProfile -ExecutionPolicy Bypass -File .\build-service.ps1`. 관리 화면 렌더링과 자동 테스트 13개(명령 인수의 리터럴 전달, 창 없는 설치 실행 설정, 잘못된 작업 거부, 입력/IPC 검증)가 통과했습니다. GUI 도입 시 발견한 STA 스레드의 데스크톱 전환 문제는 캡처용 MTA 스레드 분리로 수정했습니다. 새 EXE로 임시 LocalSystem 서비스를 등록·실행·제거해 Default 데스크톱 캡처(1600×900, 모니터 2개)에 성공했습니다. 신규 GUI를 통한 실제 서비스 설치·제거와 UAC 동의 흐름은 대상 PC에서 확인해야 합니다.
+단일 TARGET EXE 빌드: `powershell -NoProfile -ExecutionPolicy Bypass -File .\build-service.ps1`. v0.4.0은 TARGET의 가로·세로·대각선 크기 조절 커서 모양을 HOST로 전달합니다. 이 표시를 사용하려면 HOST 클라이언트도 v0.4.0이어야 합니다. Relay 서버 코드는 변경할 필요가 없습니다. 관리 화면 렌더링과 자동 테스트 13개(명령 인수의 리터럴 전달, 창 없는 설치 실행 설정, 잘못된 작업 거부, 입력/IPC 검증)가 통과했습니다. GUI 도입 시 발견한 STA 스레드의 데스크톱 전환 문제는 캡처용 MTA 스레드 분리로 수정했습니다. 새 EXE로 임시 LocalSystem 서비스를 등록·실행·제거해 Default 데스크톱 캡처(1600×900, 모니터 2개)에 성공했습니다. 신규 GUI를 통한 실제 서비스 설치·제거와 UAC 동의 흐름은 대상 PC에서 확인해야 합니다.
 
 이 버전은 일반 TARGET 앱과 별도로 설치하는 Windows 서비스입니다. 서비스는 로그인 전에도 Relay 연결을 유지하고, 활성 **물리 콘솔 세션**에 화면/입력 작업 프로세스를 실행합니다. 작업 프로세스는 현재 입력 데스크톱(Default/Winlogon 등)에 연결해 캡처와 입력을 처리합니다. 로그아웃이나 콘솔 세션 변경 시 작업 프로세스를 다시 실행합니다. 기존 일반 TARGET 앱만 실행한 상태에는 이 기능이 적용되지 않습니다.
 
@@ -68,7 +70,7 @@ sudo systemctl restart pcremote-relay
 
 ## 3. HOST에서 연결
 
-`PCRemoteControl-v0.3.0.exe`로 서버 연결과 이메일 인증을 완료한 뒤 `Office PC (Service)`를 선택합니다. 화면을 클릭하고 Windows 비밀번호/PIN을 입력합니다. Windows 로그인 자격증명은 프로그램이 저장하거나 로그에 남기지 않습니다. 생체인식·보안 키 등 물리 장치가 필요한 로그인 방식은 원격으로 대체할 수 없습니다.
+`PCRemoteControl-v0.4.0.exe`로 서버 연결과 이메일 인증을 완료한 뒤 `Office PC (Service)`를 선택합니다. 화면을 클릭하고 Windows 비밀번호/PIN을 입력합니다. Windows 로그인 자격증명은 프로그램이 저장하거나 로그에 남기지 않습니다. 생체인식·보안 키 등 물리 장치가 필요한 로그인 방식은 원격으로 대체할 수 없습니다.
 
 잠금 화면에서 Ctrl+Alt+Del을 요구하면 HOST의 **Ctrl+Alt+Del 보내기** 버튼을 사용합니다. Windows의 `컴퓨터 구성 → 관리 템플릿 → Windows 구성 요소 → Windows 로그온 옵션 → 소프트웨어 보안 주의 시퀀스 사용 안 함 또는 사용` 정책에서 **서비스** 허용이 필요합니다. 설치 스크립트는 이 정책을 자동 변경하지 않습니다. 조직 관리 PC에서는 관리자가 정책을 적용해야 합니다. 정책이 허용되지 않으면 HOST에 오류를 표시합니다.
 
@@ -102,3 +104,28 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\install-service.ps1 -Unins
 각 단계에서 양쪽 로그의 시각을 함께 기록하되 비밀번호·PIN이나 화면 내용은 기록하지 않습니다. 이 구현은 시스템 서비스에 창을 만들지 않고 별도 프로세스를 사용하며, IPC는 LocalSystem 제한 및 양방향 프로세스 ID 확인을 적용합니다. 이전 데스크톱/모니터에서 전송된 입력은 거부합니다.
 
 설계 근거: [Microsoft SetThreadDesktop](https://learn.microsoft.com/en-us/windows/win32/api/winuser/nf-winuser-setthreaddesktop), [CreateProcessAsUser](https://learn.microsoft.com/en-us/windows/win32/api/processthreadsapi/nf-processthreadsapi-createprocessasuserw), [SendSAS](https://learn.microsoft.com/en-us/windows/win32/api/sas/nf-sas-sendsas).
+
+
+### v0.3.8 화면 감추기 옵션 제거
+
+서비스 관리 화면에서 화면 감추기 옵션을 제거했습니다. 원격 접속 중 TARGET 화면은 로컬 모니터에 표시되며, Windows 버전과 무관하게 서비스 화면 캡처·입력을 사용할 수 있습니다. 이전 설정의 `HideTargetScreen` 값은 무시되고 새 설정에는 저장되지 않습니다. 잠금/UAC 화면의 제어는 Windows 정책 및 서비스 권한에 따릅니다.
+
+
+### v0.3.9 공유 폴더 선택 및 Relay 등록 안내
+
+일반 TARGET과 서비스형 TARGET에서 HOST와 공유할 폴더를 선택할 수 있습니다. 서비스형 TARGET은 관리 창에서 폴더를 선택한 뒤 **설치 / 설정 저장 후 시작**을 눌러 적용합니다. 서비스 계정(LocalSystem)에 해당 위치의 읽기/쓰기 권한이 있어야 합니다.
+
+**서버 등록 정보 복사**를 누르면 JSON이 클립보드에 복사되고, `/etc/pcremote/target-keys.json` 편집 및 `sudo systemctl restart pcremote-relay` 실행 절차가 안내됩니다.
+
+
+### v0.3.5 추가 설정
+
+원격접속 최종 종료 시 TARGET을 잠급니다. 통신 장애일 때는 현재 화면을 유지한 채 복구를 기다립니다. **재접속 횟수** 기본 3회(0~10회), 설치 스크립트 인자는 `-ReconnectAttempts 3`입니다. 양쪽 설정 중 낮은 횟수를 적용합니다. 수동 종료는 재시도하지 않습니다. 세션 종료 후에도 서비스는 다음 HOST 접속을 위한 Relay 연결을 유지합니다.
+HOST 캡처 버튼으로 PrtSc / Alt+PrtSc / Win+PrtSc / Win+Shift+S를 전송할 수 있습니다. 캡처 결과는 TARGET Windows 설정을 따릅니다.
+**HOST/TARGET v0.3.5와 함께 새 server/relay.py를 운영 서버에 적용해야 자동 재접속을 사용할 수 있습니다.** 기존 포트·TLS·SMTP·기기 키 설정은 유지합니다. 서버 적용은 별도이며 이 빌드 작업에서 운영 서버는 변경하지 않았습니다.
+
+
+### v0.3.6 파일 전송
+
+HOST의 **파일 업로드 / 다운로드** 창에서 서비스형 TARGET의 공유 폴더 및 하위 폴더를 탐색할 수 있습니다. 기본 폴더는 `%PROGRAMDATA%\PCRemoteControlService\Files`입니다. 관리 창의 **공유 폴더 선택...**으로 다른 폴더를 고른 다음 **설치 / 설정 저장 후 시작**을 눌러 적용하고, **TARGET 공유 폴더 열기 (관리자)**로 폴더를 엽니다. 서비스는 LocalSystem으로 실행되므로 선택 폴더에 읽기/쓰기 권한이 있어야 합니다. 기존 설정은 기본 폴더를 계속 사용합니다.
+파일당 최대 100GB, 256KB 블록/4개 파이프라인, SHA-256 검증, 진행률/속도/취소 기능을 제공합니다. 업로드 충돌은 번호를 붙여 보존합니다. 정상 세션 단절 시 미완료 임시 파일을 정리하며 자동 이어받기는 하지 않습니다. 재접속 후 다시 전송하세요. 폴더 재귀 전송은 지원하지 않습니다. HOST/TARGET v0.3.6와 새 Relay를 함께 적용해야 파일 버튼이 활성화됩니다.

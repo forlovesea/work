@@ -2,6 +2,7 @@
 import hashlib
 import json
 import sys
+import uuid
 from pathlib import Path
 from contextlib import closing
 from datetime import timedelta
@@ -18,6 +19,7 @@ from blog_gui.services import Services, ServiceError
 from blog_gui.storage import Store, Settings
 from test_phase4 import Clock, AUTH, TOKEN, package, upload
 from test_phase5 import pair
+from ai_fixture import handler as ai_handler
 
 
 def test_windows_failure_handoff_network_recovery_and_retention(tmp_path):
@@ -32,6 +34,8 @@ def test_windows_failure_handoff_network_recovery_and_retention(tmp_path):
     with TestClient(app) as client:
         def transport(request):
             nonlocal lose_ack
+            if request.url.host == "api.openai.com":
+                return ai_handler(request)
             if offline:
                 raise httpx.ConnectError("injected offline", request=request)
             response = client.request(request.method, request.url.path, content=request.content, headers=request.headers)
@@ -46,10 +50,10 @@ def test_windows_failure_handoff_network_recovery_and_retention(tmp_path):
         assert client.put("/api/v1/devices/me/push", headers=mobile, json={"token": "integration-fake-fcm-token"}).status_code == 200
         for state in ("성공", "실패", "만료"):
             services.record_login(config, state)
-        article = services.write_article(config, "", "통합 시험")
+        article = services.write_article(config, "test-api-key", "통합 시험")
         article["images"] = []
         for color in ("first", "second", "third"):
-            image = services.generate_image(config, "", color)
+            image = services.generate_image(config, "test-api-key", color)
             article["images"].append({**image, "id": color, "caption": color})
         handoff = ManualHandoff(services)
         path = handoff.prepare(config, article, failed=True)
@@ -57,7 +61,7 @@ def test_windows_failure_handoff_network_recovery_and_retention(tmp_path):
         with pytest.raises(httpx.ConnectError):
             handoff.upload(config, TOKEN, path)
         with pytest.raises(httpx.ConnectError):
-            services.send_mock(config, TOKEN, flush_only=True)
+            services.flush_events(config, TOKEN)
         assert path.read_bytes() == original
         # Restart Windows services and lose the first successful server response.
         offline, lose_ack = False, True
@@ -69,8 +73,8 @@ def test_windows_failure_handoff_network_recovery_and_retention(tmp_path):
         assert result["new"] is False
         assert result["sha256"] == hashlib.sha256(original).hexdigest()
         assert handoff.retry(config, TOKEN) == []
-        assert services.send_mock(config, TOKEN, flush_only=True) > 0
-        assert services.send_mock(config, TOKEN, flush_only=True) == 0
+        assert services.flush_events(config, TOKEN) > 0
+        assert services.flush_events(config, TOKEN) == 0
         url = f'/api/v1/packages/{article["id"]}'
         assert client.get(url + "/download", headers=mobile).content == original
         completion = {"confirmed": True, "post_url": "https://blog.naver.com/integration/123"}
@@ -160,7 +164,18 @@ def test_windows_handoff_buttons(qtbot, tmp_path):
         window = MainWindow(store, vault, services, browser=lambda url: True)
         qtbot.addWidget(window)
         try:
-            article = services.write_article(window.config, "", "GUI 통합")
+            article = {
+                "id": str(uuid.uuid4()),
+                "created_at": "2026-01-01T00:00:00+00:00",
+                "title": "GUI 통합",
+                "title_candidates": ["GUI 통합", "수동 발행", "패키지 전달"],
+                "summary": "수동 발행 전달 시험",
+                "sections": [{"heading": "검증", "body": "통합 테스트용 초안입니다."}],
+                "tags": [],
+                "seo_keywords": [],
+                "sources": [],
+                "images": [],
+            }
             window.display_article(article)
             window.login_state.setCurrentText("만료")
             click(qtbot, window, "record_login", 7)

@@ -69,6 +69,7 @@ class Asset:
     data: bytes
     width: int
     height: int
+    section_index: int | None = None
 
 
 class Publication:
@@ -86,25 +87,33 @@ class Publication:
             if size > MAX_TOTAL_BYTES:
                 raise ServiceError("이미지 합계가 80 MiB 제한을 초과합니다.")
             name = "images/thumbnail.png" if i == 0 else f"images/body_{i:02d}.png"
-            self.assets.append(Asset(entry["id"], name, entry.get("caption", ""), entry.get("disclosure", ""), data, *dimensions))
+            slot = entry.get("section_index")
+            if slot is not None and (type(slot) is not int or not -1 <= slot < len(article["sections"])):
+                raise ServiceError("사진의 본문 위치가 올바르지 않습니다.")
+            self.assets.append(Asset(entry["id"], name, entry.get("caption", ""), entry.get("disclosure", ""), data, *dimensions, slot))
         if len({a.image_id for a in self.assets}) != len(self.assets):
             raise ServiceError("이미지 ID가 중복되었습니다.")
 
     def blocks(self):
         a = self.article
         yield "title", a["title"]
-        yield "paragraph", "MOCK 테스트 초안" if a.get("mock") else "AI 작성 초안 · 검토 필요"
+        yield "paragraph", "AI 작성 초안 · 검토 필요"
         yield "paragraph", a["summary"]
-        if self.assets:
-            yield "image", self.assets[0]
+        positioned = [(asset, asset.section_index if asset.section_index is not None else i - 1)
+                      for i, asset in enumerate(self.assets)]
+        for asset, slot in positioned:
+            if slot == -1:
+                yield "image", asset
         sections = a["sections"]
         for i, section in enumerate(sections):
             yield "heading", section["heading"]
             yield "paragraph", section["body"]
-            if i + 1 < len(self.assets):
-                yield "image", self.assets[i+1]
-        for asset in self.assets[len(sections)+1:]:
-            yield "image", asset
+            for asset, slot in positioned:
+                if slot == i:
+                    yield "image", asset
+        for asset, slot in positioned:
+            if slot >= len(sections):
+                yield "image", asset
         yield "paragraph", "태그: " + ", ".join(a.get("tags", []))
         yield "paragraph", "SEO: " + ", ".join(a.get("seo_keywords", []))
         yield "heading", "출처"

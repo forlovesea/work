@@ -2,7 +2,7 @@
 
 ## Windows 64비트
 
-[Windows 배포 ZIP 1.0.1](releases/BatteryLogReport-Windows-x64-1.0.1.zip)을 **전체 압축 해제**한 다음 `BatteryLogReport.exe`를 실행합니다. Java 런타임이 포함되어 있어 별도 Java/Python 설치가 필요 없습니다. Word가 없어도 DOCX를 생성할 수 있습니다.
+[Windows 배포 ZIP 1.0.5](releases/BatteryLogReport-Windows-x64-1.0.5.zip)을 **전체 압축 해제**한 다음 `BatteryLogReport.exe`를 실행합니다. Java 런타임이 포함되어 있어 별도 Java/Python 설치가 필요 없습니다. Word가 없어도 DOCX를 생성할 수 있습니다.
 
 대상: **Windows 7 SP1 이상 64비트 전용**. EXE와 포함 JVM 모두 x64입니다. Windows 7 SP1을 명시한 [BellSoft 지원 구성](https://bell-sw.com/pages/supported-configurations/)에 따라 Liberica Java 8을 포함하고, Java 8 API와 Windows 7 실행 API만 사용하도록 빌드했습니다. 실제 실행 검증은 현재 Windows 10 계열 환경에서 수행했으며 **실제 Windows 7 장비에서는 미검증**입니다.
 
@@ -21,7 +21,13 @@ powershell -NoProfile -ExecutionPolicy Bypass -File .\windows\package-windows.ps
 
 ## Android
 
-설치 파일: `releases/BatteryLogReport-1.0.1.apk` (Android 8.0 이상)
+설치 파일: `releases/BatteryLogReport-1.0.4.apk` (Android 8.0 이상)
+
+1.0.4 변경: 주요 계측 결과의 항목 행을 흐린 회색으로 표시합니다. 호기 그룹 사이에 최소 간격의 구분을 두어 Word의 인접 표 병합을 방지하면서, 남은 페이지 공간에 다음 그룹이 이어지도록 했습니다.
+
+1.0.3 변경: 보고서의 명시적 페이지 나눔을 다음 절 제목의 페이지 시작 속성으로 바꾸어, 앞 절이 페이지 끝에서 끝날 때 생기던 빈 페이지를 제거했습니다. 데이터 해석 안내를 계측 결과 그래프 앞에 배치했습니다.
+
+1.0.2 변경: 주요 계측 결과 표의 호기별 열을 유지하고 페이지 경계에서 행이 분리되지 않도록 개선했습니다. 무충·방전 로그는 방전 후 충전·SOC 회복 및 부하 통계를 산출할 수 없는 이유를 명확히 표시하고, 그래프의 시간축·계열 라벨을 분리했습니다. Windows 앱은 업로드 목록과 호기 선택을 양방향 동기화합니다.
 
 1.0.1 변경: AC 정전 추정 보고서의 2-3절 원본 기록 표에 첫 양수 전류 시점과 이후 충전 유지 구간의 실측값을 최대 4개 추가합니다. 방전 후 충전 구간이 확인되는 첫 주기를 표시하며, 긴 구간은 시작·중간·끝에서 발췌합니다. 양수 전류가 없으면 충전 행을 넣지 않습니다. 0 A·재방전·10분 초과 기록 공백을 넘어서 충전이 유지되었다고 설명하지 않습니다. 본문에는 실측 시각, 양수 전류 기록 수와 SOC 증가 근거를 함께 기재합니다.
 

@@ -4,7 +4,7 @@ namespace SafeChild;
 
 public sealed partial class MainForm : Form
 {
-    private readonly SettingsStore _store = new();
+    private readonly SettingsStore _store;
     private readonly BrowserHistoryService _history = new();
     private readonly NotifyIcon _tray = new();
     private readonly TabControl _tabs = new StyledTabControl { Dock = DockStyle.Fill };
@@ -50,8 +50,9 @@ public sealed partial class MainForm : Form
     private string? _appliedDomainSignature;
     private long _lastTimerCheckpoint = Environment.TickCount64;
 
-    public MainForm()
+    public MainForm(SettingsStore? store = null)
     {
+        _store = store ?? new SettingsStore();
         Text = "Safe Child - Windows 자녀 보호";
         StartPosition = FormStartPosition.CenterScreen;
         MinimumSize = new Size(1000, 650);

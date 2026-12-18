@@ -1,9 +1,11 @@
-# Run on the TARGET from an elevated Windows PowerShell. Does not change firewall/UAC/SAS policy.
+﻿# Run on the TARGET from an elevated Windows PowerShell. Does not change firewall/UAC/SAS policy.
 param(
     [string]$Server,
     [ValidateRange(1,65535)][int]$Port = 61000,
     [string]$Name = "$env:COMPUTERNAME (Service)",
     [switch]$Uninstall,
+    [ValidateRange(0,10)][int]$ReconnectAttempts = 3,
+    [string]$SharedDirectory,
     [ValidateSet('Install','Start','Stop','Remove')][string]$Action = 'Install'
 )
 $ErrorActionPreference = 'Stop'
@@ -38,6 +40,16 @@ if ($Action -eq 'Stop' -or $Action -eq 'Remove') {
     return
 }
 if ([string]::IsNullOrWhiteSpace($Server) -or $Server.Length -gt 255 -or [string]::IsNullOrWhiteSpace($Name) -or $Name.Length -gt 80) { throw 'Invalid server/name.' }
+if ([string]::IsNullOrWhiteSpace($SharedDirectory)) { $SharedDirectory = Join-Path $dataDir 'Files' }
+try { $SharedDirectory = [IO.Path]::GetFullPath($SharedDirectory) } catch { throw 'Invalid shared directory path.' }
+$shareRoot = [IO.Path]::GetPathRoot($SharedDirectory)
+$separators = [char[]]@([IO.Path]::DirectorySeparatorChar, [IO.Path]::AltDirectorySeparatorChar)
+if ($SharedDirectory.TrimEnd($separators) -eq $shareRoot.TrimEnd($separators)) { throw 'A drive or network share root cannot be shared.' }
+$normalizedDataDir = [IO.Path]::GetFullPath($dataDir).TrimEnd($separators)
+if ($normalizedDataDir -eq $SharedDirectory.TrimEnd($separators) -or
+    $normalizedDataDir.StartsWith($SharedDirectory.TrimEnd($separators) + [IO.Path]::DirectorySeparatorChar, [StringComparison]::OrdinalIgnoreCase)) {
+    throw 'The service configuration directory or its parent cannot be shared.'
+}
 $source = Join-Path $PSScriptRoot 'PCRemoteControl.Service.exe'
 if (-not (Test-Path -LiteralPath $source -PathType Leaf)) { throw 'Service executable missing.' }
 function Protect-Directory([string]$Path) {
@@ -63,6 +75,7 @@ function Protect-Directory([string]$Path) {
 }
 Protect-Directory $installDir
 Protect-Directory $dataDir
+if (-not (Test-Path -LiteralPath $SharedDirectory -PathType Container)) { New-Item -ItemType Directory -Path $SharedDirectory | Out-Null }
 $sameBinary = (Test-Path -LiteralPath $exe) -and ((Get-FileHash -LiteralPath $source).Hash -eq (Get-FileHash -LiteralPath $exe).Hash)
 if ($existing) { Stop-Service -Name $serviceName; $existing.WaitForStatus('Stopped', [TimeSpan]::FromSeconds(20)) }
 if (-not $sameBinary) {
@@ -89,7 +102,7 @@ try {
     $protectedKey = [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($keyBytes, $null, 'LocalMachine'))
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $keyHash = ([BitConverter]::ToString($sha.ComputeHash($keyBytes))).Replace('-', '').ToLowerInvariant() } finally { $sha.Dispose() }
-    @{ Server=$Server; Port=$Port; Id=$deviceId; Name=$Name; ProtectedKey=$protectedKey } | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding UTF8
+    @{ Server=$Server; Port=$Port; Id=$deviceId; Name=$Name; ProtectedKey=$protectedKey; ReconnectAttempts=$ReconnectAttempts; SharedDirectory=$SharedDirectory } | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding UTF8
     $registration = @{}; $registration[$deviceId] = $keyHash
     $registration | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dataDir 'relay-registration.json') -Encoding UTF8
 } finally { [Array]::Clear($keyBytes, 0, $keyBytes.Length); $keyText = $null }

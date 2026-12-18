@@ -22,7 +22,7 @@ def main():
     directory = ROOT / ".pytest-tmp" / "exports-qa"
     directory.mkdir(parents=True, exist_ok=True)
     article = {"id": "00000000-0000-4000-8000-000000000003", "title": "이미지 순서 검증 문서",
-               "created_at": "2026-11-17T00:00:00+00:00", "mock": True,
+               "created_at": "2026-11-17T00:00:00+00:00",
                "summary": "제목과 본문, 세 장의 이미지가 같은 순서로 출력되는지 확인하는 테스트 문서입니다.",
                "sections": [{"heading": "첫 번째 본문", "body": "빨간 썸네일 다음에는 첫 번째 본문과 초록 이미지가 배치됩니다."},
                             {"heading": "두 번째 본문", "body": "두 번째 본문 다음에는 파란 이미지가 배치됩니다."}],

@@ -6,7 +6,7 @@ from pathlib import Path
 
 from .exports import Publication, atomic_write
 from .services import ServiceError
-from send_mock_event import validate_url
+from event_outbox import validate_url
 
 
 AUTO_PUBLISH_ENABLED = False
@@ -32,9 +32,9 @@ class ManualHandoff:
         if not self.services.store.get(key):
             if failed:
                 self.services.event(config, "PUBLISH_FAILED", {
-                    "content_id": content_id, "source": "user_report", "mock": config.mock,
+                    "content_id": content_id, "source": "user_report",
                     "reason": "사용자가 발행 실패를 기록함; 자동 발행 시도 아님"})
-            self.services.event(config, "MANUAL_PUBLISH_REQUIRED", {"content_id": content_id, "mock": config.mock})
+            self.services.event(config, "MANUAL_PUBLISH_REQUIRED", {"content_id": content_id})
             self.services.store.put(key, {"path": str(path), "sha256": hashlib.sha256(path.read_bytes()).hexdigest()})
         return path
 

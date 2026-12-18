@@ -20,7 +20,7 @@ sealed class FullscreenHintDialog : Form
             TextAlign = ContentAlignment.MiddleCenter,
             Text = "Esc 또는 F11을 누르면 원래 화면으로 돌아갑니다.\n\n이 안내는 3초 뒤 자동으로 닫힙니다."
         };
-        var confirm = new AppButton { Text = "확인", AutoSize = true, DialogResult = DialogResult.OK };
+        var confirm = new AppButton { Text = "확인", AutoSize = true, DialogResult = DialogResult.OK, Variant = AppButtonVariant.Primary };
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Bottom, Height = 55, FlowDirection = FlowDirection.RightToLeft, Padding = new Padding(8) };
         buttons.Controls.Add(confirm);
         Controls.Add(message);

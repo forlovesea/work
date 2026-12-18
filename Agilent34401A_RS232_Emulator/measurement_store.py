@@ -321,7 +321,7 @@ class MeasurementStore:
         return sqlite3.connect(uri, uri=True, timeout=30)
 
     @classmethod
-    def export_csv(cls, database_path, output_path):
+    def export_csv(cls, database_path, output_path, progress_callback=None):
         output_path = Path(output_path)
         temporary_path = None
         try:
@@ -338,6 +338,10 @@ class MeasurementStore:
                 writer = csv.writer(file)
                 writer.writerow(("시간", "전압 (V)", "상태", "종료 시간"))
                 with closing(cls._reader(database_path)) as connection:
+                    total = cls._export_total(connection)
+                    completed = 0
+                    if progress_callback:
+                        progress_callback(completed, total, "writing")
                     cursor = cls._export_rows(connection)
                     while True:
                         rows = cursor.fetchmany(10_000)
@@ -346,14 +350,22 @@ class MeasurementStore:
                         writer.writerows(
                             cls._format_export_row(row) for row in rows
                         )
+                        completed += len(rows)
+                        if progress_callback:
+                            progress_callback(completed, total, "writing")
+            if progress_callback:
+                progress_callback(completed, total, "finalizing")
             os.replace(temporary_path, output_path)
+            if progress_callback:
+                progress_callback(completed, total, "done")
         finally:
             if temporary_path and temporary_path.exists():
                 temporary_path.unlink()
 
     @classmethod
     def export_excel(
-        cls, database_path, output_path, max_rows_per_sheet=EXCEL_MAX_DATA_ROWS
+        cls, database_path, output_path, max_rows_per_sheet=EXCEL_MAX_DATA_ROWS,
+        progress_callback=None,
     ):
         output_path = Path(output_path)
         temporary_path = None
@@ -371,6 +383,10 @@ class MeasurementStore:
             sheet = cls._new_sheet(workbook, sheet_number)
             rows_in_sheet = 0
             with closing(cls._reader(database_path)) as connection:
+                total = cls._export_total(connection)
+                completed = 0
+                if progress_callback:
+                    progress_callback(completed, total, "writing")
                 cursor = cls._export_rows(connection)
                 while True:
                     rows = cursor.fetchmany(10_000)
@@ -390,12 +406,28 @@ class MeasurementStore:
                             )
                         )
                         rows_in_sheet += 1
+                        completed += 1
+                        if progress_callback and completed % 1000 == 0:
+                            progress_callback(completed, total, "writing")
+            if progress_callback:
+                progress_callback(completed, total, "finalizing")
             workbook.save(temporary_path)
             os.replace(temporary_path, output_path)
+            if progress_callback:
+                progress_callback(completed, total, "done")
         finally:
             workbook.close()
             if temporary_path and temporary_path.exists():
                 temporary_path.unlink()
+
+    @staticmethod
+    def _export_total(connection):
+        # Count and export the same snapshot even while measurement continues.
+        connection.execute("BEGIN")
+        return connection.execute(
+            "SELECT (SELECT COUNT(*) FROM measurements) + "
+            "(SELECT COUNT(*) FROM measurement_timeouts)"
+        ).fetchone()[0]
 
     @staticmethod
     def _new_sheet(workbook, sheet_number):

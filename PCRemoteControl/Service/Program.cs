@@ -1,4 +1,4 @@
-using System.Security.Principal;
+﻿using System.Security.Principal;
 using System.Text.Json;
 
 namespace PCRemoteControl;
@@ -45,7 +45,7 @@ static class Program
                 {
                     try
                     {
-                        using var broker = new WorkerBroker();
+                        using var broker = new WorkerBroker(lockOnExit: false);
                         var result = await broker.Request(new { action = "capture" }, token);
                         if (result.TryGetProperty("error", out var error)) throw new IOException(error.GetString());
                         await broker.Request(new { action = "release" }, token);
@@ -75,8 +75,13 @@ static class Program
                 { MessageBox.Show("TARGET 서비스 관리에는 관리자 권한이 필요합니다. 실행 파일을 다시 열어 권한 요청을 허용하세요.", "권한 요청 취소"); }
                 return 0;
             }
+            using var singleInstance = new Mutex(false, "Local\\PCRemoteControl.TargetManager");
+            bool owns;
+            try { owns = singleInstance.WaitOne(0); } catch (AbandonedMutexException) { owns = true; }
+            if (!owns) return 0;
             ApplicationConfiguration.Initialize();
-            Application.Run(new ServiceManagerForm());
+            try { Application.Run(new ServiceManagerForm()); }
+            finally { singleInstance.ReleaseMutex(); }
             return 0;
         }
         catch (Exception ex)
@@ -105,18 +110,5 @@ static class DiagnosticLog
         }
         catch (IOException) { }
         catch (UnauthorizedAccessException) { }
-    }
-}
-
-sealed record ServiceConfig(string Server, int Port, string Id, string Name, string ProtectedKey)
-{
-    public static ServiceConfig Load()
-    {
-        var value = JsonSerializer.Deserialize<ServiceConfig>(File.ReadAllText(Path.Combine(Program.DataDirectory, "config.json")))
-            ?? throw new IOException("Service configuration missing.");
-        if (string.IsNullOrWhiteSpace(value.Server) || value.Server.Length > 255 || value.Port is < 1 or > 65535 ||
-            value.Id.Length is < 1 or > 80 || value.Name.Length is < 1 or > 80)
-            throw new IOException("Invalid service configuration.");
-        return value;
     }
 }

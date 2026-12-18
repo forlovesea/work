@@ -15,7 +15,9 @@ try {
     New-Item -ItemType Directory -Path $stage | Out-Null
     try {
         Expand-Archive -LiteralPath $archive -DestinationPath $stage
-        if (-not (Test-Path -LiteralPath (Join-Path $stage 'SafeChild.exe'))) { throw 'Invalid application package.' }
+        foreach ($required in @('SafeChild.exe', 'SafeChild.Launcher.exe', 'hostfxr.dll', 'hostpolicy.dll', 'coreclr.dll', 'e_sqlite3.dll')) {
+            if (-not (Test-Path -LiteralPath (Join-Path $stage $required))) { throw "Invalid application package: missing $required" }
+        }
         New-Item -ItemType Directory -Path $installRoot -Force | Out-Null
         Get-ChildItem -LiteralPath $stage | Copy-Item -Destination $installRoot -Recurse -Force
         $shell = New-Object -ComObject WScript.Shell
@@ -25,7 +27,7 @@ try {
         )
         foreach ($shortcutPath in $shortcutPaths) {
             $shortcut = $shell.CreateShortcut($shortcutPath)
-            $shortcut.TargetPath = Join-Path $installRoot 'SafeChild.exe'
+            $shortcut.TargetPath = Join-Path $installRoot 'SafeChild.Launcher.exe'
             $shortcut.WorkingDirectory = $installRoot
             $shortcut.Description = 'SafeChild parental control'
             $shortcut.Save()

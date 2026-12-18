@@ -1,4 +1,4 @@
-using System.Drawing.Imaging;
+﻿using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Reflection;
@@ -46,13 +46,100 @@ static class Program
     }
 
     [STAThread]
-    static int Main()
+    static int Main(string[] args)
     {
-        try { Run(); return 0; }
+        try { if (args.Contains("--file-ui")) { FilePreview(); return 0; } if (args.Contains("--lock-state")) { Console.WriteLine("Windows session locked: " + Desktop.IsLocked()); return 0; } Run(); return 0; }
         catch (Exception ex) { Console.Error.WriteLine(ex); return 1; }
+    }
+    static void FilePreview()
+    {
+        FileTransferClient? client = null;
+        client = new FileTransferClient(FileProtocol.Id(), (message, _) =>
+        {
+            var request = JsonSerializer.SerializeToElement(message);
+            client!.Receive(JsonSerializer.SerializeToElement(new { type = "file", side = "response", session = request.GetProperty("session").GetString(),
+                id = request.GetProperty("id").GetString(), ok = true,
+                result = new RemoteFilePage("", new[] { new RemoteFileEntry("자료", true, 0, DateTime.UtcNow),
+                    new RemoteFileEntry("설치 파일.zip", false, 32104567, DateTime.UtcNow), new RemoteFileEntry("업무 문서.pdf", false, 245678, DateTime.UtcNow) }, -1) }));
+            return Task.CompletedTask;
+        });
+        using var ownedClient = client;
+        using var form = new FileTransferForm(client) { StartPosition = FormStartPosition.Manual, Location = new Point(-30000, -30000), ShowInTaskbar = false };
+        form.Show(); Application.DoEvents();
+        Directory.CreateDirectory("FrameTests/obj");
+        foreach (var size in new[] { new Size(900, 650), new Size(760, 520) })
+        {
+            form.Size = size; form.CreateControl(); form.PerformLayout();
+            using var preview = new Bitmap(size.Width, size.Height);
+            form.DrawToBitmap(preview, new Rectangle(Point.Empty, size));
+            preview.Save($"FrameTests/obj/files-{size.Width}.png");
+        }
+        form.Close();
+        Check(true, "file transfer form renders at normal and minimum sizes");
+    }
+    static void TestSessionLifecycle()
+    {
+        int locks = 0;
+        using var target = new MainForm(true, lockTarget: () => locks++);
+        const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
+        typeof(MainForm).GetField("targetMode", flags)!.SetValue(target, true);
+        ((NumericUpDown)typeof(MainForm).GetField("reconnectAttempts", flags)!.GetValue(target)!).Value = 3;
+        var recovery = (SessionReconnect)typeof(MainForm).GetField("recovery", flags)!.GetValue(target)!;
+        void Receive(string type, string reason = "requested", int reconnect_attempts = 3)
+        {
+            using var message = JsonDocument.Parse(JsonSerializer.Serialize(new { type, reason, reconnect_attempts, media = "relay-jpeg" }));
+            ((Task)typeof(MainForm).GetMethod("HandleMessage", flags)!.Invoke(target, new object[] { message.RootElement })!).GetAwaiter().GetResult();
+        }
+        Receive("paired");
+        Receive("ended", "connection_lost");
+        Check(recovery.Active && locks == 0, "network loss waits for recovery without locking TARGET");
+        Receive("paired");
+        Check(!recovery.Active && locks == 0, "recovered pairing resets budget without locking");
+        Receive("ended"); Receive("ended");
+        Check(!recovery.Active && locks == 1, "explicit disconnect locks exactly once");
+        Receive("paired", reconnect_attempts: 0);
+        Receive("ended", "connection_lost");
+        ((Task)typeof(MainForm).GetMethod("RecoverSession", flags)!.Invoke(target, null)!).GetAwaiter().GetResult();
+        Check(!recovery.Active && locks == 2, "disabled retries finalize and lock on loss");
+        using var host = new MainForm(false);
+        typeof(MainForm).GetField("remoteCancelled", flags)!.SetValue(host, true);
+        using var late = JsonDocument.Parse("""{"type":"paired","media":"relay-jpeg"}""");
+        ((Task)typeof(MainForm).GetMethod("HandleMessage", flags)!.Invoke(host, new object[] { late.RootElement })!).GetAwaiter().GetResult();
+        Check(!(bool)typeof(MainForm).GetField("paired", flags)!.GetValue(host)!, "late pairing cannot undo manual cancellation");
     }
     static void Run()
     {
+        var pointer = new RemotePointer();
+        Check(pointer.Press(MouseButtons.Left) && pointer.Dragging, "window border drag starts with left press");
+        pointer.Press(MouseButtons.Right);
+        Check(pointer.Release(MouseButtons.Right) && pointer.Dragging, "another button release preserves resize drag");
+        Check(pointer.Release(MouseButtons.Left) && !pointer.Dragging, "resize drag ends on matching release");
+        Check(!pointer.Release(MouseButtons.Left), "unmatched release is ignored");
+        pointer.Press(MouseButtons.Left); pointer.Reset();
+        Check(!pointer.Dragging, "capture loss clears remote drag state");
+        Check(!pointer.Press(MouseButtons.XButton1), "unsupported buttons do not become middle clicks");
+        Check(RemotePointer.CursorFor("size_we").Handle == Cursors.SizeWE.Handle &&
+            RemotePointer.CursorFor("size_ns").Handle == Cursors.SizeNS.Handle &&
+            RemotePointer.CursorFor("size_nwse").Handle == Cursors.SizeNWSE.Handle &&
+            RemotePointer.CursorFor("size_nesw").Handle == Cursors.SizeNESW.Handle &&
+            RemotePointer.CursorFor("unknown").Handle == Cursors.Default.Handle,
+            "remote resize cursor directions map to native HOST cursors");
+        var viewport = new Size(1000, 800);
+        var remoteSize = new Size(1920, 1080);
+        Check(RemotePointer.TryMap(viewport, remoteSize, new Point(500, 400), false, out var center)
+            && center == new PointF(.5f, .5f), "scaled remote center maps correctly");
+        Check(!RemotePointer.TryMap(viewport, remoteSize, new Point(500, 20), false, out _),
+            "letterbox click cannot start remote resize");
+        Check(RemotePointer.TryMap(viewport, remoteSize, new Point(1200, 900), true, out var edge)
+            && edge == new PointF(1, 1), "resize drag outside viewport reaches remote edge");
+        var zoomAnchor = new Point(500, 400);
+        Check(RemotePointer.TryMap(viewport, remoteSize, zoomAnchor, false, 2, new PointF(.5f, .5f), zoomAnchor, out var fixedPoint)
+            && fixedPoint == new PointF(.5f, .5f), "zoom keeps the selected remote point under the pointer");
+        Check(RemotePointer.TryMap(viewport, remoteSize, new Point(600, 400), false, 2, new PointF(.5f, .5f), zoomAnchor, out var zoomedPoint)
+            && Math.Abs(zoomedPoint.X - .55f) < .001f, "zoomed pointer mapping improves resize edge precision");
+        Check(!RemotePointer.TryMap(Size.Empty, remoteSize, Point.Empty, true, out _),
+            "zero size viewport cannot produce invalid input coordinates");
+        TestSessionLifecycle();
         var primary = new MonitorInfo(@"\\.\DISPLAY1", 0, 0, 1920, 1080, true);
         var left = new MonitorInfo(@"\\.\DISPLAY2", -1280, 0, 1280, 1024, false);
         var above = new MonitorInfo(@"\\.\DISPLAY3", 0, -1200, 1920, 1200, false);
@@ -150,10 +237,12 @@ static class Program
         Check((bool)typeof(MainForm).GetField("relayFrames", fields)!.GetValue(host)!,
             "explicit relay JPEG pairing selects compatibility mode");
         typeof(MainForm).GetField("paired", fields)!.SetValue(host, true);
-        Receive(new { type = "frame", data = frame.Data });
-        Check(view.Image != null && view.Image.Width == 1600, "HOST receive handler assigns decoded image");
+        Receive(new { type = "frame", data = frame.Data, cursor_shape = "size_we" });
+        Check(view.Image != null && view.Image.Width == 1600 && view.Cursor.Handle == Cursors.SizeWE.Handle,
+            "HOST receive handler assigns frame and remote resize cursor");
         Receive(new { type = "frame", data = Array.Empty<byte>(), capture_error = "Desktop locked" });
-        Check(view.Image == null && ((RemoteView)view).Message.Contains("Desktop locked"), "TARGET failure replaces stale image with explanation");
+        Check(view.Image == null && view.Cursor.Handle == Cursors.Default.Handle &&
+            ((RemoteView)view).Message.Contains("Desktop locked"), "TARGET failure replaces stale image and resets cursor");
         Receive(new { type = "frame", data = frame.Data });
         Check(view.Image != null, "HOST display recovers on next valid frame");
         typeof(MainForm).GetField("lastFrameAt", fields)!.SetValue(host, Environment.TickCount64 - 11000);
@@ -207,6 +296,28 @@ static class Program
             "session end clears secure desktop capability and identity");
         Check(view.Image == null, "session end clears displayed image");
         Check(monitorPicker.Items.Count == 0 && !monitorPicker.Enabled, "session end clears monitor list");
+        var transferButton = (Button)typeof(MainForm).GetField("transferFiles", fields)!.GetValue(host)!;
+        Receive(new { type = "paired", media = "relay-jpeg" });
+        Check(!transferButton.Enabled, "file UI stays disabled for old Relay/TARGET versions");
+        Receive(new { type = "ended" });
+        Receive(new { type = "paired", media = "relay-jpeg", file_transfer = FileProtocol.Version, file_session = FileProtocol.Id() });
+        Check(transferButton.Enabled && typeof(MainForm).GetField("fileClient", fields)!.GetValue(host) != null,
+            "negotiated file capability enables HOST transfer UI");
+        Receive(new { type = "ended" });
+        Check(!transferButton.Enabled && typeof(MainForm).GetField("fileClient", fields)!.GetValue(host) == null,
+            "session end disposes file RPC and disables transfers");
+        using (var stoppedHost = new MainForm(false))
+        {
+            stoppedHost.StartPosition = FormStartPosition.Manual;
+            stoppedHost.Location = new Point(-30000, -30000);
+            stoppedHost.ShowInTaskbar = false;
+            stoppedHost.Show();
+            Application.DoEvents();
+            typeof(MainForm).GetField("stopping", fields)!.SetValue(stoppedHost, true);
+            stoppedHost.Close();
+            Application.DoEvents();
+            Check(stoppedHost.IsDisposed, "HOST closes after server connection has already been stopped");
+        }
         // No FormClosed event for a form that was never shown.
         foreach (string timerName in new[] { "health", "heartbeat", "capture", "listing" })
             ((System.Windows.Forms.Timer)typeof(MainForm).GetField(timerName, fields)!.GetValue(host)!).Dispose();

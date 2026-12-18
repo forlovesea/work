@@ -1,19 +1,18 @@
 import base64
 import hashlib
 import html
+from html.parser import HTMLParser
 import io
 import json
 import re
 import ssl
 import uuid
-from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import urljoin, urlsplit
 
-import feedparser
 import httpx
-from PIL import Image, ImageDraw
+from PIL import Image
 
-from send_mock_event import Outbox, mock_event, validate_url
+from event_outbox import Outbox, create_event, validate_url
 from .storage import utcnow
 from .chatgpt import ChatGPT, ChatGPTError
 from .writing import WRITING_PROFILES, WRITING_VERSION, review_draft, writing_instructions
@@ -65,6 +64,64 @@ def web_url(value):
     return p.scheme in {"https", "http"} and bool(p.hostname) and not p.username and not p.password
 
 
+NAVER_RANKING_URL = "https://news.naver.com/main/ranking/popularDay.naver?mid=etc&sid1=111"
+MAX_NEWS_ITEMS = 10
+
+
+class _NaverRankingParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.items = []
+        self.publisher = ""
+        self.in_ranking_list = False
+        self.current_item = None
+        self.capture_tag = None
+        self.capture_field = None
+        self.capture_text = []
+
+    def handle_starttag(self, tag, attrs):
+        attributes = dict(attrs)
+        classes = set(attributes.get("class", "").split())
+        if "rankingnews_name" in classes:
+            self._start_capture(tag, "publisher")
+        if tag == "ul" and "rankingnews_list" in classes:
+            self.in_ranking_list = True
+        elif tag == "li" and self.in_ranking_list:
+            self.current_item = {"title": "", "url": "", "published": "", "rank": "", "publisher": self.publisher}
+        elif self.current_item is not None:
+            if tag == "em" and "list_ranking_num" in classes:
+                self._start_capture(tag, "rank")
+            elif tag == "a" and "list_title" in classes:
+                self.current_item["url"] = attributes.get("href", "")
+                self._start_capture(tag, "title")
+            elif tag == "span" and "list_time" in classes:
+                self._start_capture(tag, "published")
+
+    def handle_data(self, data):
+        if self.capture_field:
+            self.capture_text.append(data)
+
+    def handle_endtag(self, tag):
+        if self.capture_tag == tag:
+            value = clean_text("".join(self.capture_text)).strip()
+            if self.capture_field == "publisher":
+                self.publisher = value
+            elif self.current_item is not None:
+                self.current_item[self.capture_field] = value
+            self.capture_tag = self.capture_field = None
+            self.capture_text = []
+        if tag == "li" and self.current_item is not None:
+            self.items.append(self.current_item)
+            self.current_item = None
+        elif tag == "ul" and self.in_ranking_list:
+            self.in_ranking_list = False
+
+    def _start_capture(self, tag, field):
+        self.capture_tag = tag
+        self.capture_field = field
+        self.capture_text = []
+
+
 class Services:
     def __init__(self, store, client_factory=None):
         self.store = store
@@ -74,7 +131,7 @@ class Services:
 
     def connect(self, config, token):
         if not token:
-            raise ServiceError("서버 토큰을 설정하세요. Mock 모드도 서버 인증은 필요합니다.")
+            raise ServiceError("서버 토큰을 설정하세요.")
         url = validate_url(config.server_url)
         stage = "1/2 서버 health 접속 (토큰 전송 전)"
         try:
@@ -98,19 +155,15 @@ class Services:
         except ValueError:
             raise ServiceError(stage + " 실패: JSON 응답이 아닙니다. 프록시/서버 주소를 확인하세요.") from None
 
-    def send_mock(self, config, token, flush_only=False):
+    def flush_events(self, config, token):
         if not token:
             raise ServiceError("서버 토큰을 설정하세요.")
-        if not flush_only:
-            self.outbox.enqueue(mock_event(config.device_id))
         with self.client_factory() as client:
             return self.outbox.flush(client, validate_url(config.server_url), token)
 
     def event(self, config, kind, payload):
-        event = mock_event(config.device_id)
-        event.update(event_type=kind, payload=payload)
         try:
-            self.outbox.enqueue(event)
+            self.outbox.enqueue(create_event(config.device_id, kind, payload))
         except Exception:
             # Telemetry must never turn a successfully saved draft into a failure.
             self.store.log("WARNING", "서버 이벤트 대기열 저장 실패. 로컬 콘텐츠 작성은 계속합니다.")
@@ -119,45 +172,96 @@ class Services:
         kinds = {"성공": "NAVER_LOGIN_SUCCESS", "실패": "NAVER_LOGIN_FAILED", "만료": "NAVER_LOGIN_EXPIRED"}
         self.store.put("naver_status", {"state": state, "at": utcnow(), "source": "사용자 신고 / 자동 검증 아님"})
         if state in kinds:
-            self.event(config, kinds[state], {"source": "user_report", "verified": False, "mock": config.mock})
+            self.event(config, kinds[state], {"source": "user_report", "verified": False})
 
-    def collect_news(self, config):
-        if config.mock:
-            items = [{"title": f"[MOCK] {title}", "url": f"https://example.com/mock/{i}",
-                      "summary": "실제 보도가 아닌 테스트용 뉴스입니다. 사실 근거로 사용하지 마세요.",
-                      "published": utcnow(), "mock": True}
-                     for i, title in enumerate(["AI 도구 활용 가이드", "디지털 생활의 변화", "콘텐츠 출처 확인 방법"])]
-        else:
-            urls = [u.strip() for u in config.rss_urls.splitlines() if u.strip()]
-            if not urls:
-                raise ServiceError("설정 화면에서 사용할 HTTPS RSS 주소를 입력하세요.")
-            items = []
-            for url in urls[:10]:
-                if not web_url(url) or urlsplit(url).scheme != "https":
-                    raise ServiceError("RSS는 인증정보 없는 HTTPS 주소만 허용합니다.")
-                with self.client_factory() as client:
-                    with client.stream("GET", url, timeout=15) as response:
-                        response.raise_for_status()
-                        data = bytearray()
-                        for chunk in response.iter_bytes():
-                            data.extend(chunk)
-                            if len(data) > 2 * 1024 * 1024:
-                                raise ServiceError("RSS 크기가 2 MiB를 초과합니다.")
-                feed = feedparser.parse(bytes(data))
-                if not feed.entries:
-                    raise ServiceError("RSS/Atom 항목을 찾지 못했습니다. 주소를 확인하세요.")
-                for entry in feed.entries[:50]:
-                    link = entry.get("link", "")
-                    if not web_url(link):
-                        continue
-                    items.append({"title": clean_text(entry.get("title", "제목 없음")), "url": link,
-                                  "summary": clean_text(entry.get("summary", "")),
-                                  "published": entry.get("published", entry.get("updated", "미제공")), "mock": False})
-        items = list({item["url"]: item for item in items}.values())
+    def collect_news(self):
+        with self.client_factory() as client:
+            with client.stream(
+                "GET",
+                NAVER_RANKING_URL,
+                headers={"User-Agent": "Mozilla/5.0 (compatible; AI-Blog-Auto/1.3.4)", "Accept-Language": "ko-KR,ko;q=0.9"},
+                timeout=15,
+            ) as response:
+                response.raise_for_status()
+                data = bytearray()
+                for chunk in response.iter_bytes():
+                    data.extend(chunk)
+                    if len(data) > 2 * 1024 * 1024:
+                        raise ServiceError("네이버 뉴스 랭킹 페이지가 2 MiB를 초과합니다.")
+                encoding = response.encoding or "utf-8"
+        try:
+            page = bytes(data).decode(encoding)
+        except (LookupError, UnicodeDecodeError):
+            raise ServiceError("네이버 뉴스 랭킹 페이지의 문자 인코딩을 읽을 수 없습니다.") from None
+        parser = _NaverRankingParser()
+        parser.feed(page)
+        items = []
+        seen_urls = set()
+        for entry in parser.items:
+            title = entry["title"]
+            url = urljoin(NAVER_RANKING_URL, entry["url"])
+            parsed_url = urlsplit(url)
+            article_key = (parsed_url.hostname, parsed_url.path)
+            if (not title or not web_url(url) or parsed_url.scheme != "https"
+                    or parsed_url.hostname not in {"n.news.naver.com", "news.naver.com", "m.news.naver.com"}
+                    or article_key in seen_urls):
+                continue
+            seen_urls.add(article_key)
+            rank = re.search(r"\d+", entry["rank"])
+            rank_label = f"{rank.group()}위" if rank else "랭킹"
+            publisher = entry["publisher"] or "네이버 뉴스"
+            items.append({
+                "title": title,
+                "url": url,
+                "summary": f"네이버 뉴스 언론사별 많이 본 뉴스 · {publisher} {rank_label}",
+                "published": entry["published"] or "시각 미제공",
+            })
+            if len(items) == MAX_NEWS_ITEMS:
+                break
+        if not items:
+            raise ServiceError("네이버 뉴스 인기 랭킹을 찾지 못했습니다. 잠시 후 다시 시도하세요.")
         self.store.save_news(items)
         return items
 
-    def write_article(self, config, api_key, topic, sources=None, *, run_id=None, writing_profile="auto", author_notes=""):
+    def news_brief(self, source):
+        from .news_brief import fetch_brief
+        try:
+            return fetch_brief(source, self.client_factory)
+        except ValueError as exc:
+            raise ServiceError(str(exc)) from None
+
+    def write_news_draft(self, config, api_key, source, *, writing_profile="auto", author_notes=""):
+        if not isinstance(source, dict) or not isinstance(source.get("title"), str) or not isinstance(source.get("url"), str):
+            raise ServiceError("제목과 출처 주소가 있는 뉴스를 선택하세요.")
+        if not 1 <= len(source["title"].strip()) <= 500 or not web_url(source["url"]):
+            raise ServiceError("선택한 뉴스의 제목 또는 출처 주소가 올바르지 않습니다.")
+        if writing_profile not in WRITING_PROFILES:
+            raise ServiceError("지원하지 않는 글 유형입니다.")
+        if not isinstance(author_notes, str) or len(author_notes) > 12000:
+            raise ServiceError("경험·참고 자료는 12,000자 이내로 입력하세요.")
+        if config.writer_provider == "chatgpt":
+            raise ServiceError("ChatGPT 구독 글쓰기는 이미지 자동 생성을 지원하지 않습니다. 뉴스 글은 AI 글 생성으로 작성하고, 이미지는 별도로 첨부하세요.")
+        if not api_key:
+            raise ServiceError("뉴스 글과 이미지를 함께 만들려면 실제 OpenAI API 키를 설정에 저장하세요.")
+        prompt = (
+            f"뉴스 주제: {source['title']}\n"
+            f"네이버 뉴스 랭킹 정보 (기사 본문이 아님): {source.get('summary', '')}\n"
+            "네이버 블로그용 대표 편집 일러스트. 기사에 나온 실제 장면을 재현하거나 "
+            "뉴스 사진처럼 보이게 하지 말고, 주제를 상징적으로 표현하세요. "
+            "이미지 안에 글자, 로고, 인물의 실제 묘사를 넣지 마세요."
+        )
+        image = self.generate_image(config, api_key, prompt)
+        article = self.write_article(
+            config, api_key, source["title"], [source],
+            writing_profile=writing_profile, author_notes=author_notes,
+        )
+        article["images"] = [{
+            **image, "id": str(uuid.uuid4()), "caption": article["title"],
+        }]
+        self.store.save_article(article)
+        return {"article": article, "image": image}
+
+    def write_article(self, config, api_key, topic, sources=None, *, run_id=None, writing_profile="auto", author_notes="", free_photos=False):
         topic = topic.strip()
         if not topic or len(topic) > 500:
             raise ServiceError("주제는 1~500자로 입력하세요.")
@@ -167,65 +271,61 @@ class Services:
             raise ServiceError("경험·참고 자료는 12,000자 이내로 입력하세요.")
         author_notes = author_notes.strip()
         sources = sources or []
-        if not config.mock and config.writer_provider == "openai" and not api_key:
-            raise ServiceError("실제 AI 글쓰기에는 API 키가 필요합니다. 설정 → OpenAI API 키 입력 → 설정 저장을 완료하세요. 무료 시험은 Mock 모드를 사용하세요.")
-        mock = config.mock
-        if not mock and any(s.get("mock") for s in sources):
-            raise ServiceError("Mock 뉴스를 실제 AI 글쓰기의 출처로 사용할 수 없습니다.")
-        evidence = [{k: source.get(k) for k in ("title", "url", "summary", "published", "mock")} for source in sources]
-        if mock:
-            evidence = [{k: v for k, v in s.items() if k != "published"} for s in evidence]
-        signature = hashlib.sha256(json.dumps([WRITING_VERSION, topic, evidence, config.style, mock, config.text_model,
+        if config.writer_provider == "openai" and not api_key:
+            raise ServiceError("실제 AI 글쓰기에는 API 키가 필요합니다. 설정 → OpenAI API 키 입력 → 설정 저장을 완료하세요.")
+        evidence = [{k: source.get(k) for k in ("title", "url", "summary", "published")} for source in sources]
+        signature = hashlib.sha256(json.dumps([WRITING_VERSION, topic, evidence, config.style, config.text_model,
                                               config.writer_provider, config.chatgpt_model, writing_profile, author_notes],
                                               sort_keys=True, ensure_ascii=False).encode()).hexdigest()
         if run_id is not None:
             signature = hashlib.sha256((signature + str(run_id)).encode()).hexdigest()
         prior = self.store.article_by_signature(signature)
         if prior:
-            return prior
-        if mock:
-            display_topic = topic.removeprefix("[MOCK] ")
-            content = {"title_candidates": [f"{display_topic}: 핵심 정리", f"{display_topic} 이해하기", f"{display_topic} 체크리스트"],
-                       "title": f"[MOCK] {display_topic}: 핵심 정리", "summary": "Mock 모드로 생성한 테스트 초안입니다.",
-                       "sections": [{"heading": "주제 살펴보기", "body": f"{topic}에 대한 Mock 초안입니다. 실제 뉴스나 체험을 주장하지 않습니다."},
-                                    {"heading": "확인할 사항", "body": "출처, 최신 정보와 사실관계를 검토한 후 내용을 작성하세요."}],
-                       "tags": ["테스트", "AI"], "seo_keywords": [topic]}
+            return self.add_free_photos(prior) if free_photos else prior
+        instructions = writing_instructions()
+        prompt = json.dumps({"topic": topic, "style": config.style, "sources": evidence,
+                             "writing_profile": writing_profile, "author_notes": author_notes}, ensure_ascii=False)
+        if config.writer_provider == "chatgpt":
+            data = self.chatgpt.respond(config.chatgpt_model, instructions, prompt)
         else:
-            instructions = writing_instructions()
-            prompt = json.dumps({"topic": topic, "style": config.style, "sources": evidence,
-                                 "writing_profile": writing_profile, "author_notes": author_notes}, ensure_ascii=False)
-            if config.writer_provider == "chatgpt":
-                data = self.chatgpt.respond(config.chatgpt_model, instructions, prompt)
-            else:
-                with self.client_factory() as client:
-                    response = client.post("https://api.openai.com/v1/responses", headers={"Authorization": f"Bearer {api_key}"},
-                        json={"model": config.text_model, "instructions": instructions, "input": prompt,
-                              "text": {"format": {"type": "json_object"}}, "max_output_tokens": 6500, "store": False})
-                    response.raise_for_status()
-                    data = response.json()
-            if data.get("status") != "completed":
-                raise ServiceError("AI 응답이 완료되지 않았습니다. 모델과 출력 한도를 확인하세요.")
-            raw = "".join(part.get("text", "") for output in data.get("output", [])
-                          for part in output.get("content", []) if part.get("type") == "output_text")
-            try:
-                content = json.loads(raw)
-            except (ValueError, TypeError):
-                raise ServiceError("AI 응답이 올바른 JSON 초안이 아닙니다.") from None
+            with self.client_factory() as client:
+                response = client.post("https://api.openai.com/v1/responses", headers={"Authorization": f"Bearer {api_key}"},
+                    json={"model": config.text_model, "instructions": instructions, "input": prompt,
+                          "text": {"format": {"type": "json_object"}}, "max_output_tokens": 6500, "store": False})
+                response.raise_for_status()
+                data = response.json()
+        if data.get("status") != "completed":
+            raise ServiceError("AI 응답이 완료되지 않았습니다. 모델과 출력 한도를 확인하세요.")
+        raw = "".join(part.get("text", "") for output in data.get("output", [])
+                      for part in output.get("content", []) if part.get("type") == "output_text")
+        try:
+            content = json.loads(raw)
+        except (ValueError, TypeError):
+            raise ServiceError("AI 응답이 올바른 JSON 초안이 아닙니다.") from None
         self.validate_article(content)
-        article = {**content, "id": str(uuid.uuid4()), "created_at": utcnow(), "mock": mock,
+        article = {**content, "id": str(uuid.uuid4()), "created_at": utcnow(),
                    "sources": [{"title": s["title"], "url": s["url"]} for s in sources],
                    "signature": signature, "status": "DRAFT_REVIEW_REQUIRED",
                    "writing_version": WRITING_VERSION, "writing_profile": writing_profile,
                    "author_notes": author_notes,
                    "quality_review": review_draft(content, sources, writing_profile, author_notes)}
         self.store.save_article(article)
-        self.event(config, "CONTENT_GENERATED", {"content_id": article["id"], "mock": mock})
+        self.event(config, "CONTENT_GENERATED", {"content_id": article["id"]})
+        return self.add_free_photos(article) if free_photos else article
+
+    def add_free_photos(self, article):
+        from .free_photos import attach_photos
+        article = attach_photos(article, self.store.directory, self.client_factory)
+        self.store.save_article(article)
         return article
 
     @staticmethod
     def validate_article(content):
         if not isinstance(content, dict):
             raise ServiceError("AI 초안 형식이 올바르지 않습니다.")
+        if "photo_queries" in content and (not isinstance(content["photo_queries"], list) or
+                len(content["photo_queries"]) > 8 or not all(isinstance(q, str) and len(q) <= 120 for q in content["photo_queries"])):
+            raise ServiceError("사진 검색어 형식이 올바르지 않습니다.")
         for field in ("title", "summary"):
             if not isinstance(content.get(field), str) or not content[field].strip():
                 raise ServiceError("AI 초안에 제목 또는 요약이 없습니다.")
@@ -236,48 +336,57 @@ class Services:
             raise ServiceError("AI 초안은 제목 후보 3개와 본문이 필요합니다.")
         if not all(isinstance(s, dict) and all(isinstance(s.get(k), str) and s[k].strip() for k in ("heading", "body")) for s in content["sections"]):
             raise ServiceError("AI 본문 형식이 올바르지 않습니다.")
+        if "photo_plan" in content:
+            from .free_photos import subject_tokens
+            plans = content["photo_plan"]
+            if not isinstance(plans, list) or len(plans) > 8:
+                raise ServiceError("사진 배치 계획 형식이 올바르지 않습니다.")
+            slots = set()
+            for plan in plans:
+                if not isinstance(plan, dict):
+                    raise ServiceError("사진 배치 계획 형식이 올바르지 않습니다.")
+                slot, query, terms = plan.get("section_index"), plan.get("query"), plan.get("required_terms")
+                if (type(slot) is not int or not -1 <= slot < len(content["sections"]) or slot in slots or
+                    not isinstance(query, str) or not 1 <= len(query) <= 120 or
+                    not isinstance(terms, list) or not 1 <= len(terms) <= 4 or
+                    not all(isinstance(t, str) and 1 <= len(t) <= 50 and subject_tokens(t) and
+                            subject_tokens(t) <= subject_tokens(query) for t in terms)):
+                    raise ServiceError("사진 검색어·필수 피사체·문단 위치를 확인할 수 없습니다. 다시 생성하세요.")
+                slots.add(slot)
 
     def generate_image(self, config, api_key, prompt, size="1024x1024"):
-        if not config.mock and config.writer_provider == "chatgpt":
+        if config.writer_provider == "chatgpt":
             raise ServiceError("ChatGPT 구독 연결은 이미지 생성을 지원하지 않습니다. ChatGPT에서 만든 이미지를 저장한 후 글에 첨부하세요. API로 자동 전환하지 않습니다.")
         if not prompt.strip() or len(prompt) > 4000:
             raise ServiceError("이미지 설명은 1~4000자로 입력하세요.")
         if size not in {"1024x1024", "1536x1024", "1024x1536"}:
             raise ServiceError("지원하지 않는 이미지 크기입니다.")
-        if not config.mock and not api_key:
+        if not api_key:
             raise ServiceError("실제 이미지 생성에는 API 키가 필요합니다. 설정에 OpenAI API 키를 저장하세요.")
-        mock = config.mock
-        if mock:
-            image = Image.new("RGB", tuple(map(int, size.split("x"))), "#15243b")
-            draw = ImageDraw.Draw(image)
-            draw.rounded_rectangle((60, 60, image.width-60, image.height-60), radius=40, outline="#55c9be", width=8)
-            draw.text((100, 120), "MOCK IMAGE - NOT A NEWS PHOTO", fill="white", font_size=28)
-            draw.text((100, 180), "AI Blog Auto System", fill="#55c9be", font_size=30)
-        else:
-            with self.client_factory() as client:
-                response = client.post("https://api.openai.com/v1/images/generations", timeout=180,
-                    headers={"Authorization": f"Bearer {api_key}"},
-                    json={"model": config.image_model, "prompt": "Editorial illustration, not a documentary news photograph. " + prompt,
-                          "n": 1, "size": size, "output_format": "png"})
-                response.raise_for_status()
-                raw = base64.b64decode(response.json()["data"][0]["b64_json"], validate=True)
-            image = Image.open(io.BytesIO(raw))
-            image.load()
-            image = image.convert("RGB")
+        with self.client_factory() as client:
+            response = client.post("https://api.openai.com/v1/images/generations", timeout=180,
+                headers={"Authorization": f"Bearer {api_key}"},
+                json={"model": config.image_model, "prompt": "Editorial illustration, not a documentary news photograph. " + prompt,
+                      "n": 1, "size": size, "output_format": "png"})
+            response.raise_for_status()
+            raw = base64.b64decode(response.json()["data"][0]["b64_json"], validate=True)
+        image = Image.open(io.BytesIO(raw))
+        image.load()
+        image = image.convert("RGB")
         directory = self.store.directory / "images"
         directory.mkdir(exist_ok=True)
         path = directory / f"{uuid.uuid4()}.png"
         image.save(path, format="PNG")
-        result = {"path": str(path), "mock": mock, "prompt": prompt, "size": size, "created_at": utcnow(),
-                  "disclosure": "Mock 테스트 이미지" if mock else "AI 생성 일러스트 — 실제 뉴스 사진 아님"}
+        result = {"path": str(path), "prompt": prompt, "size": size, "created_at": utcnow(),
+                  "disclosure": "AI 생성 일러스트 — 실제 뉴스 사진 아님"}
         path.with_suffix(".json").write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
         self.store.put("last_image", result)
-        self.event(config, "IMAGE_GENERATED", {"mock": mock})
+        self.event(config, "IMAGE_GENERATED", {})
         return result
 
 
 def article_text(article):
-    parts = [article["title"], "[MOCK 테스트 초안]" if article["mock"] else "[AI 초안 · 검토 필요]",
+    parts = [article["title"], "[AI 초안 · 검토 필요]",
              article["summary"], "제목 후보: " + " / ".join(article["title_candidates"])]
     for section in article["sections"]:
         parts.extend([section["heading"], section["body"]])

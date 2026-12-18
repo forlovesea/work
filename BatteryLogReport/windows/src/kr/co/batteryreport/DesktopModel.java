@@ -77,6 +77,7 @@ public final class DesktopModel {
     }
     private InputStream template(String name)throws IOException{InputStream in=DesktopModel.class.getResourceAsStream("/templates/"+name+".docx");if(in==null)throw new IOException("내장 보고서 서식을 찾을 수 없습니다. 프로그램 압축을 다시 풀어 주세요.");return in;}
     public void clearUnit(Site s,int index)throws IOException{Unit u=s.units.get(index);u.minute=null;u.uncertain=null;changed=true;save();}
+    public void clearAllUnits()throws IOException{for(Site s:sites)for(Unit u:s.units){u.minute=null;u.uncertain=null;}changed=true;save();}
     public void save()throws IOException{
         Properties p=new Properties();p.setProperty("version","1");p.setProperty("sites",Integer.toString(sites.size()));p.setProperty("changed",Boolean.toString(changed));if(lastOutput!=null)p.setProperty("lastOutput",lastOutput.getAbsolutePath());
         for(int i=0;i<sites.size();i++){Site s=sites.get(i);String key="site."+i+".";p.setProperty(key+"name",s.name);p.setProperty(key+"units",Integer.toString(s.units.size()));for(int j=0;j<s.units.size();j++){Unit u=s.units.get(j);store(p,key+j+".minute.",u.minute);store(p,key+j+".uncertain.",u.uncertain);}}

@@ -10,8 +10,10 @@ from blog_gui.storage import Settings, Store
 
 
 def test_screenshot_settings_guidance():
-    report = settings_report('https://61.105.141.21:8001', True, False, True)
-    assert 'Mock 모드 ON' in report and '8001' in report and 'IP 주소' in report
+    report = settings_report('https://61.105.141.21:8001', True, True, 'openai')
+    assert 'OpenAI API · 키 있음' in report
+    assert '8001' in report and 'IP 주소' in report
+    assert '뉴스: 네이버 뉴스 랭킹에서 실시간 수집' in report
     assert '서버와 일치하는지' in report
     assert 'API 키가 없습니다' in settings_report('https://example.com', False, False, True)
 
@@ -48,11 +50,11 @@ def test_shared_https_routes_and_auth(tmp_path):
     assert len(requests) == 2
 
 
-def test_real_mode_never_silently_becomes_mock(tmp_path):
+def test_missing_api_key_does_not_silently_create_content(tmp_path):
     service = Services(Store(tmp_path))
     for action in (service.write_article, service.generate_image):
         with pytest.raises(ServiceError, match='API 키'):
-            action(Settings(mock=False), '', 'topic')
+            action(Settings(), '', 'topic')
     assert service.store.articles() == []
 
 

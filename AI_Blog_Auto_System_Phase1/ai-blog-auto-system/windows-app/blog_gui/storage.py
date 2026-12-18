@@ -7,7 +7,7 @@ from dataclasses import asdict, dataclass, field
 from datetime import datetime, timezone
 from pathlib import Path
 
-from send_mock_event import validate_url
+from event_outbox import validate_url
 
 
 def utcnow():
@@ -23,13 +23,11 @@ class Settings:
     initialized: bool = False
     server_url: str = "http://127.0.0.1:8000"
     device_id: str = "WINDOWS-DESKTOP"
-    mock: bool = True
     text_model: str = "gpt-4.1-mini"
     writer_provider: str = "openai"
     chatgpt_model: str = ""
     image_model: str = "gpt-image-1"
     style: str = "사실과 출처를 명확히 구분하는 친절한 한국어 설명"
-    rss_urls: str = ""
     topic: str = "AI 기술과 일상생활"
     times: list[str] = field(default_factory=lambda: ["08:00", "12:30", "19:00", "23:30"])
     weekdays: list[int] = field(default_factory=lambda: list(range(7)))
@@ -139,22 +137,32 @@ class Store:
                 db.execute("INSERT OR REPLACE INTO news VALUES (?,?)", (item["url"], json.dumps(item, ensure_ascii=False)))
 
     def news(self):
-        with closing(self.connect()) as db:
-            return [json.loads(r[0]) for r in db.execute("SELECT body FROM news ORDER BY rowid DESC LIMIT 100")]
+        with closing(self.connect()) as db, db:
+            rows = db.execute("SELECT url, body FROM news ORDER BY rowid DESC LIMIT 100").fetchall()
+            items = [(url, json.loads(body)) for url, body in rows]
+            mock_urls = [url for url, item in items if item.get("mock")]
+            if mock_urls:
+                db.executemany("DELETE FROM news WHERE url=?", ((url,) for url in mock_urls))
+        return [item for _, item in items if not item.get("mock")]
 
     def save_article(self, article):
         with closing(self.connect()) as db, db:
             db.execute("INSERT OR REPLACE INTO articles VALUES (?,?,?)", (article["id"], article["created_at"], json.dumps(article, ensure_ascii=False)))
 
     def articles(self):
-        with closing(self.connect()) as db:
-            return [json.loads(r[0]) for r in db.execute("SELECT body FROM articles ORDER BY created DESC LIMIT 100")]
+        with closing(self.connect()) as db, db:
+            rows = db.execute("SELECT id, body FROM articles ORDER BY created DESC LIMIT 100").fetchall()
+            items = [(article_id, json.loads(body)) for article_id, body in rows]
+            mock_ids = [article_id for article_id, article in items if article.get("mock")]
+            if mock_ids:
+                db.executemany("DELETE FROM articles WHERE id=?", ((article_id,) for article_id in mock_ids))
+        return [article for _, article in items if not article.get("mock")]
 
     def article_by_signature(self, signature):
         # Search all persisted drafts, not just the 100 items displayed in history.
         with closing(self.connect()) as db:
             for row in db.execute("SELECT body FROM articles"):
                 article = json.loads(row[0])
-                if article.get("signature") == signature:
+                if not article.get("mock") and article.get("signature") == signature:
                     return article
         return None

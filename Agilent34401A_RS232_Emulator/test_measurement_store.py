@@ -147,6 +147,27 @@ class MeasurementStoreTests(unittest.TestCase):
         self.assertIn((self.first_time + timedelta(seconds=23), -20.0), plot_data)
         self.assertIn((self.first_time + timedelta(seconds=87), 50.0), plot_data)
 
+    def test_export_progress_counts_timeouts_and_finishes_after_file_exists(self):
+        self.add_samples([1.25, 2.5])
+        self.store.start_timeout(self.first_time + timedelta(seconds=3))
+        self.store.flush()
+        for kind in ("csv", "excel"):
+            with self.subTest(kind=kind):
+                output = Path(self.temporary_directory.name) / f"progress.{kind}"
+                updates = []
+
+                def progress(completed, total, phase):
+                    updates.append((completed, total, phase))
+                    if phase == "done":
+                        self.assertTrue(output.exists())
+
+                getattr(MeasurementStore, f"export_{kind}")(
+                    self.database_path, output, progress_callback=progress
+                )
+                self.assertEqual(updates[0], (0, 3, "writing"))
+                self.assertEqual(updates[-2], (3, 3, "finalizing"))
+                self.assertEqual(updates[-1], (3, 3, "done"))
+
     def test_csv_export_streams_all_samples(self):
         self.add_samples([1.25, 2.5, 3.75])
         timeout_id = self.store.start_timeout(self.first_time + timedelta(seconds=3))

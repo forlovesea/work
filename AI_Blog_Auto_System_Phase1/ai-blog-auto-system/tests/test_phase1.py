@@ -1,4 +1,4 @@
-import importlib.util
+
 import json
 import sys
 from concurrent.futures import ThreadPoolExecutor
@@ -10,14 +10,17 @@ from fastapi.testclient import TestClient
 from jsonschema import Draft202012Validator, FormatChecker
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT / "windows-app"))
 sys.path.insert(0, str(ROOT / "ubuntu-server"))
 from app.main import create_app, EVENT_TYPES
+from event_outbox import Outbox, create_event, validate_url
 
-spec = importlib.util.spec_from_file_location("sender", ROOT / "windows-app/send_mock_event.py")
-sender = importlib.util.module_from_spec(spec)
-spec.loader.exec_module(sender)
 TOKEN = "test-only-token"
 HEADERS = {"X-Device-Token": TOKEN}
+
+
+def make_event():
+    return create_event("PC", "PC_ONLINE", {})
 
 @pytest.fixture
 def client(tmp_path):
@@ -29,14 +32,14 @@ def test_health_auth_and_fail_closed(client, tmp_path):
     assert client.get("/api/v1/health").json()["status"] == "ok"
     for headers in ({}, {"X-Device-Token": "wrong"}):
         assert client.get("/api/v1/events", headers=headers).status_code == 401
-        assert client.post("/api/v1/events", headers=headers, json=sender.mock_event("PC")).status_code == 401
+        assert client.post("/api/v1/events", headers=headers, json=make_event()).status_code == 401
     with TestClient(create_app(tmp_path / "closed.db", "")) as closed:
         assert closed.get("/api/v1/events", headers=HEADERS).status_code == 401
 
 
 def test_duplicate_conflict_persistence(tmp_path):
     path = tmp_path / "events.db"
-    event = sender.mock_event("PC")
+    event = make_event()
     with TestClient(create_app(path, TOKEN)) as client:
         assert client.post("/api/v1/events", headers=HEADERS, json=event).json()["new"] is True
         assert client.post("/api/v1/events", headers=HEADERS, json=event).json()["new"] is False
@@ -55,12 +58,12 @@ def test_duplicate_conflict_persistence(tmp_path):
 ])
 def test_validation(client, changes):
     assert client.post("/api/v1/events", headers=HEADERS,
-                       json={**sender.mock_event("PC"), **changes}).status_code == 422
+                       json={**make_event(), **changes}).status_code == 422
 
 
 def test_cursor_recovery_and_limits(client):
     for _ in range(3):
-        assert client.post("/api/v1/events", headers=HEADERS, json=sender.mock_event("PC")).status_code == 200
+        assert client.post("/api/v1/events", headers=HEADERS, json=make_event()).status_code == 200
     first = client.get("/api/v1/events?after=0&limit=2", headers=HEADERS).json()
     rest = client.get(f"/api/v1/events?after={first[-1]['sequence']}", headers=HEADERS).json()
     assert len(first) == 2 and len(rest) == 1
@@ -70,7 +73,7 @@ def test_cursor_recovery_and_limits(client):
 
 
 def test_concurrent_duplicate(client):
-    event = sender.mock_event("PC")
+    event = make_event()
     with ThreadPoolExecutor(max_workers=4) as pool:
         responses = list(pool.map(lambda _: client.post("/api/v1/events", headers=HEADERS, json=event), range(8)))
     assert all(r.status_code == 200 for r in responses)
@@ -79,8 +82,8 @@ def test_concurrent_duplicate(client):
 
 def test_outbox_network_failure_then_replay(client, tmp_path):
     path = tmp_path / "outbox.db"
-    box = sender.Outbox(path)
-    event = sender.mock_event("PC")
+    box = Outbox(path)
+    event = make_event()
     box.enqueue(event)
     def offline(request):
         raise httpx.ConnectError("offline", request=request)
@@ -89,15 +92,15 @@ def test_outbox_network_failure_then_replay(client, tmp_path):
             box.flush(offline_client, "http://localhost", TOKEN)
     # Simulate server commit followed by lost response, then restart the sender.
     client.post("/api/v1/events", headers=HEADERS, json=event)
-    restarted = sender.Outbox(path)
+    restarted = Outbox(path)
     assert restarted.flush(client, "http://testserver", TOKEN) == 1
     assert restarted.flush(client, "http://testserver", TOKEN) == 0
     assert len(client.get("/api/v1/events", headers=HEADERS).json()) == 1
 
 
 def test_outbox_auth_failure_preserves_event(client, tmp_path):
-    box = sender.Outbox(tmp_path / "outbox.db")
-    box.enqueue(sender.mock_event("PC"))
+    box = Outbox(tmp_path / "outbox.db")
+    box.enqueue(make_event())
     with pytest.raises(httpx.HTTPStatusError):
         box.flush(client, "http://testserver", "wrong")
     assert box.flush(client, "http://testserver", TOKEN) == 1
@@ -106,12 +109,12 @@ def test_outbox_auth_failure_preserves_event(client, tmp_path):
 @pytest.mark.parametrize("url", ["http://example.com", "http://localhost:8000@evil.com", "https://a.com?secret=x", "ftp://localhost"])
 def test_remote_plaintext_rejected(url):
     with pytest.raises(ValueError):
-        sender.validate_url(url)
+        validate_url(url)
 
 
 def test_contract():
     schema = json.loads((ROOT / "shared/event-schema.json").read_text(encoding="utf-8"))
     validator = Draft202012Validator(schema, format_checker=FormatChecker())
-    validator.validate(sender.mock_event("PC"))
+    validator.validate(make_event())
     validator.validate(json.loads((ROOT / "shared/event-schema.example.json").read_text(encoding="utf-8")))
     assert set(schema["properties"]["event_type"]["enum"]) == EVENT_TYPES

@@ -37,8 +37,75 @@ START_BUTTON_ACTIVE_BACKGROUND = "#c6e0b4"
 STOP_BUTTON_BACKGROUND = "#f4cccc"
 STOP_BUTTON_ACTIVE_BACKGROUND = "#ea9999"
 DISABLED_BUTTON_BACKGROUND = "#ededed"
-APP_VERSION = "v1.0.9"
-RELEASE_DATE = "2026-12-02"
+APP_VERSION = "v1.0.10"
+RELEASE_DATE = "2026-12-11"
+
+
+class ExportProgressDialog:
+    """Keep all Tk updates on the UI thread, including elapsed-time ticks."""
+
+    def __init__(self, root, kind):
+        self.window = tk.Toplevel(root)
+        self.window.title(f"{kind} 저장 중")
+        self.window.transient(root)
+        self.window.resizable(False, False)
+        self.window.protocol("WM_DELETE_WINDOW", lambda: None)
+        frame = ttk.Frame(self.window, padding=20)
+        frame.pack(fill=tk.BOTH, expand=True)
+        self.status = ttk.Label(frame, text="저장 준비 중...", width=55)
+        self.status.pack(anchor=tk.W)
+        self.bar = ttk.Progressbar(frame, maximum=100, length=420)
+        self.bar.pack(fill=tk.X, pady=12)
+        self.count = ttk.Label(frame, text="진행률: 0.0% | 처리 행: 0 / 계산 중")
+        self.count.pack(anchor=tk.W)
+        self.timing = ttk.Label(frame)
+        self.timing.pack(anchor=tk.W, pady=(8, 0))
+        self.started = time.monotonic()
+        self.completed = self.total = 0
+        self.phase = "preparing"
+        self.after_id = None
+        self.tick()
+
+    @staticmethod
+    def duration(seconds):
+        seconds = max(0, math.ceil(seconds))
+        hours, seconds = divmod(seconds, 3600)
+        minutes, seconds = divmod(seconds, 60)
+        return f"{hours:02d}:{minutes:02d}:{seconds:02d}"
+
+    def update(self, completed, total, phase):
+        self.completed, self.total, self.phase = completed, total, phase
+        percent = min(99.9, completed / total * 100) if total else 0
+        if phase == "done":
+            percent = 100
+        self.bar.configure(value=percent)
+        self.count.configure(
+            text=f"진행률: {percent:.1f}% | 처리 행: {completed:,} / {total:,}"
+        )
+        self.status.configure(text={
+            "writing": "데이터 저장 중...",
+            "finalizing": "파일 생성 마무리 중...",
+            "done": "저장 완료",
+        }[phase])
+
+    def tick(self):
+        elapsed = time.monotonic() - self.started
+        remaining = "계산 중..."
+        if self.phase == "finalizing":
+            remaining = "마무리 중 (예측 불가)"
+        elif self.phase == "done":
+            remaining = "00:00:00"
+        elif self.completed and self.completed < self.total:
+            remaining = self.duration(elapsed / self.completed * (self.total - self.completed))
+        self.timing.configure(
+            text=f"경과 시간: {self.duration(elapsed)} | 예상 남은 시간: {remaining}"
+        )
+        self.after_id = self.window.after(250, self.tick)
+
+    def close(self):
+        if self.after_id is not None:
+            self.window.after_cancel(self.after_id)
+        self.window.destroy()
 
 
 def get_recording_directory():
@@ -1416,8 +1483,16 @@ class AgilentLogger:
                             start_enabled=True, stop_enabled=False
                         )
                         self.error_query_button.configure(state=tk.NORMAL)
+                elif event == "export_progress":
+                    dialog = getattr(self, "export_dialog", None)
+                    if dialog is not None:
+                        dialog.update(*payload)
                 elif event == "export_done":
                     kind, path, error = payload
+                    dialog = getattr(self, "export_dialog", None)
+                    if dialog is not None:
+                        dialog.close()
+                        self.export_dialog = None
                     self.csv_button.configure(state=tk.NORMAL)
                     self.excel_button.configure(state=tk.NORMAL)
                     if error:
@@ -1915,15 +1990,30 @@ class AgilentLogger:
             args=(kind, self.store.path, output_path),
             daemon=True,
         )
+        self.export_dialog = ExportProgressDialog(self.root, kind)
         self.export_worker.start()
 
     def export_data(self, kind, database_path, output_path):
+        last_update = 0.0
+
+        def report_progress(completed, total, phase):
+            nonlocal last_update
+            now = time.monotonic()
+            if phase != "writing" or completed == 0 or now - last_update >= 0.1:
+                self.events.put(("export_progress", (completed, total, phase)))
+                last_update = now
+
         try:
             if kind == "CSV":
-                MeasurementStore.export_csv(database_path, output_path)
+                MeasurementStore.export_csv(
+                    database_path, output_path, progress_callback=report_progress
+                )
             else:
-                MeasurementStore.export_excel(database_path, output_path)
-        except (OSError, sqlite3.Error, ValueError) as error:
+                MeasurementStore.export_excel(
+                    database_path, output_path, progress_callback=report_progress
+                )
+        except Exception as error:
+            LOGGER.exception("File export failed")
             self.events.put(("export_done", (kind, output_path, str(error))))
         else:
             self.events.put(("export_done", (kind, output_path, None)))

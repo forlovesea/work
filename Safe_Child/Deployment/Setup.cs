@@ -46,11 +46,16 @@ internal static class Setup
                     });
                     label.Text = "SafeChild를 설치하고 있습니다…";
                     var info = new ProcessStartInfo("powershell.exe", "-NoProfile -ExecutionPolicy Bypass -File \"" + Path.Combine(stage, "Install.ps1") + "\"")
-                    { UseShellExecute = false, CreateNoWindow = true };
+                    { UseShellExecute = false, CreateNoWindow = true, RedirectStandardError = true };
                     using (var process = Process.Start(info))
                     {
+                        if (process == null) throw new InvalidOperationException("설치 프로세스를 시작하지 못했습니다.");
+                        var error = process.StandardError.ReadToEndAsync();
                         await Task.Run(delegate { process.WaitForExit(); });
                         Environment.ExitCode = process.ExitCode;
+                        var detail = await error;
+                        if (process.ExitCode != 0)
+                            throw new InvalidOperationException("설치가 완료되지 않았습니다. 종료 코드: " + process.ExitCode + "\n" + detail);
                     }
                 }
                 catch (Exception ex)

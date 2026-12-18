@@ -52,6 +52,10 @@ class Peer:
         self.role = self.id = self.name = ''
         self.other = None
         self.media = None
+        self.resume_token = None
+        self.reconnect_attempts = 3
+        self.file_transfer = None
+        self.file_session = None
 
     async def send(self, value):
         raw = json.dumps(value, separators=(',', ':')).encode()
@@ -68,18 +72,21 @@ class Relay:
         self.mail_times = {}
         self.last_mail = float('-inf')
 
+        self.resumes = {}
         self.targets = {}
         self.peers = set()
         self.failures = {}
         self.target_keys = target_keys or {}
 
-    async def detach(self, peer):
+    async def detach(self, peer, reason="connection_lost"):
         other = peer.other
         peer.other = None
+        peer.file_session = None
         if other and other.other is peer:
             other.other = None
+            other.file_session = None
             try:
-                await other.send({'type': 'ended'})
+                await other.send({'type': 'ended', 'reason': reason})
             except (OSError, asyncio.TimeoutError):
                 other.writer.close()
 
@@ -122,9 +129,34 @@ class Relay:
                 return
             p.role = hello.get('role')
             p.media = hello.get('media')
+            p.file_transfer = hello.get('file_transfer')
             if hello.get('type') != 'hello' or p.role not in ('target', 'host'):
                 raise ValueError('Invalid hello')
-            if not device_authenticated:
+            identity = hello.get('id', '')
+            if not isinstance(identity, str) or len(identity) > 80:
+                raise ValueError('Invalid peer identity')
+            p.id = identity
+            attempts = hello.get('reconnect_attempts', 3)
+            if not isinstance(attempts, int) or isinstance(attempts, bool) or not 0 <= attempts <= 10:
+                raise ValueError('Invalid reconnect attempts')
+            p.reconnect_attempts = attempts
+            self.resumes = {key: value for key, value in self.resumes.items() if value[2] > now}
+            resume = hello.get('resume_token')
+            resumed = False
+            if resume is not None and not device_authenticated:
+                entry = self.resumes.get(resume) if isinstance(resume, str) else None
+                if not entry or entry[:2] != (p.role, p.id):
+                    await p.send({'type': 'error', 'message': 'Session resumption expired or invalid; authenticate again.'})
+                    return
+                old = entry[3]
+                if old in self.peers:
+                    old.writer.close()
+                    await self.detach(old)
+                    if self.targets.get(old.id) is old:
+                        del self.targets[old.id]
+                p.resume_token = resume
+                resumed = True
+            if not device_authenticated and not resumed:
                 operation = 'email verification'
                 await self.verify_email(p, reader, address)
             operation = 'target registration'
@@ -136,7 +168,15 @@ class Relay:
                     await p.send({'type': 'error', 'message': 'Target ID already online'})
                     return
                 self.targets[p.id] = p
-            await p.send({'type': 'ok'})
+            if not device_authenticated and isinstance(p.id, str) and 1 <= len(p.id) <= 80:
+                p.resume_token = p.resume_token or secrets.token_urlsafe(32)
+                # Bound in-memory bearer credential, refreshed while connected; five
+                # minutes to recover after loss. Password is still checked above.
+                if len(self.resumes) >= 512:
+                    oldest = min(self.resumes, key=lambda key: self.resumes[key][2])
+                    del self.resumes[oldest]
+                self.resumes[p.resume_token] = (p.role, p.id, time.monotonic() + 300, p)
+            await p.send({'type': 'ok', 'resume_token': p.resume_token})
             await self.messages(p, reader)
         except asyncio.IncompleteReadError as exc:
             if exc.partial:
@@ -182,9 +222,13 @@ class Relay:
                 m = await read_message(reader)
                 kind = m.get('type')
                 operation = kind if isinstance(kind, str) and kind in (
-                    'ping', 'list', 'connect', 'disconnect', 'frame', 'input', 'rtc'
+                    'ping', 'list', 'connect', 'disconnect', 'frame', 'input', 'rtc', 'file'
                 ) else 'unsupported'
                 if kind == 'ping':
+                    if p.resume_token and p.resume_token in self.resumes:
+                        entry = self.resumes[p.resume_token]
+                        if entry[3] is p:
+                            self.resumes[p.resume_token] = (p.role, p.id, time.monotonic() + 300, p)
                     await p.send({'type': 'pong'})
                 elif kind == 'list' and p.role == 'host':
                     await p.send({'type': 'targets', 'targets': [
@@ -197,14 +241,32 @@ class Relay:
                         continue
                     p.other, t.other = t, p
                     media = 'webrtc-v1' if p.media == t.media == 'webrtc-v1' else 'relay-jpeg'
-                    await p.send({'type': 'paired', 'name': t.name, 'media': media})
-                    await t.send({'type': 'paired', 'media': media})
+                    attempts = min(p.reconnect_attempts, t.reconnect_attempts)
+                    files = 'chunks-v1' if p.file_transfer == t.file_transfer == 'chunks-v1' else None
+                    p.file_session = t.file_session = secrets.token_hex(16) if files else None
+                    await p.send({'type': 'paired', 'id': t.id, 'name': t.name, 'media': media, 'reconnect_attempts': attempts, 'file_transfer': files, 'file_session': p.file_session})
+                    await t.send({'type': 'paired', 'media': media, 'reconnect_attempts': attempts, 'file_transfer': files, 'file_session': p.file_session})
                 elif kind == 'disconnect':
-                    await self.detach(p)
-                    await p.send({'type': 'ended'})
+                    await self.detach(p, 'requested')
+                    await p.send({'type': 'ended', 'reason': 'requested'})
                 elif kind == 'frame' and p.role == 'target' and p.other:
                     await p.other.send(m)
                 elif kind == 'input' and p.role == 'host' and p.other:
+                    await p.other.send(m)
+                elif kind == 'file' and p.other:
+                    # File traffic is scoped to this authenticated pair and a fresh
+                    # per-pair identity. Old packets cannot affect a resumed session.
+                    if not p.file_session or m.get('session') != p.file_session:
+                        continue
+                    expected = 'request' if p.role == 'host' else 'response'
+                    request_id = m.get('id')
+                    if (m.get('side') != expected or not isinstance(request_id, str) or
+                            len(request_id) != 32 or any(c not in '0123456789abcdef' for c in request_id) or
+                            len(json.dumps(m, separators=(',', ':')).encode()) > 384 * 1024):
+                        raise ValueError('Invalid file transfer packet')
+                    if expected == 'request' and m.get('action') not in (
+                            'list', 'upload_begin', 'upload_chunk', 'download_begin', 'download_chunk', 'finish', 'cancel'):
+                        raise ValueError('Invalid file transfer operation')
                     await p.other.send(m)
                 elif kind == 'rtc' and p.other:
                     action = m.get('action')
@@ -230,7 +292,7 @@ class Relay:
                     await p.other.send(m)
                 else:
                     # Late frames/input after disconnect are harmless and discarded.
-                    if kind not in ('frame', 'input'):
+                    if kind not in ('frame', 'input', 'file'):
                         raise ValueError('Unsupported operation')
         except asyncio.IncompleteReadError as exc:
             if exc.partial:

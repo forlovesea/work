@@ -1,0 +1,1 @@
+PASS: Python syntax; standalone Tk help popup and section navigation (Linux Xvfb). Full app test blocked: pyserial unavailable in current Python environment. Windows/hardware not tested.

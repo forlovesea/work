@@ -38,7 +38,7 @@ def connected(tmp_path, handler=None, expires=3600):
     return client
 
 
-@pytest.mark.parametrize("problem", [None, "nonce", "signature", "scope", "client", "denied"])
+@pytest.mark.parametrize("problem", [None, "nonce", "signature", "scope", "client", "denied", "expired", "future", "issuer", "audience", "missing", "key"])
 def test_oauth_pkce_and_identity_validation(tmp_path, problem):
     private = rsa.generate_private_key(public_exponent=65537, key_size=2048)
     jwk = json.loads(jwt.algorithms.RSAAlgorithm.to_jwk(private.public_key()))
@@ -71,14 +71,28 @@ def test_oauth_pkce_and_identity_validation(tmp_path, problem):
         assert base64.urlsafe_b64encode(hashlib.sha256(body["code_verifier"][0].encode()).digest()).rstrip(b"=").decode() == captured["code_challenge"]
         claims = {"sub": "user", "iss": AUTH, "aud": "oaiapp_test", "iat": time.time(),
                   "exp": time.time() + 300, "nonce": "wrong" if problem == "nonce" else captured["nonce"]}
+        if problem == "expired":
+            claims["exp"] = time.time() - 60
+        if problem == "future":
+            claims["iat"] = time.time() + 60
+        if problem == "issuer":
+            claims["iss"] = "https://example.com"
+        if problem == "audience":
+            claims["aud"] = "another-client"
+        if problem == "missing":
+            claims.pop("nonce")
         signing_key = rsa.generate_private_key(public_exponent=65537, key_size=2048) if problem == "signature" else private
-        token = jwt.encode(claims, signing_key, algorithm="RS256", headers={"kid": "key1"})
+        token = jwt.encode(claims, signing_key, algorithm="RS256", headers={"kid": "unknown" if problem == "key" else "key1"})
         return httpx.Response(200, json={"id_token": token, "access_token": "ACCESS_SECRET", "refresh_token": "REFRESH_SECRET",
             "scope": "openid" if problem == "scope" else SCOPES, "expires_in": 3600, "token_type": "Bearer"})
     client = ChatGPT(Store(tmp_path), MemoryVault(), lambda: httpx.Client(transport=httpx.MockTransport(handler)))
     if problem:
-        with pytest.raises(ChatGPTError):
+        with pytest.raises(ChatGPTError) as error:
             client.login(opener=opener, timeout=5)
+        codes = {"nonce": "NONCE", "signature": "SIGNATURE", "expired": "TIME", "future": "TIME", "issuer": "ISSUER", "audience": "AUDIENCE", "missing": "CLAIMS", "key": "SIGNING_KEY"}
+        if problem in codes:
+            assert "[" + codes[problem] + "]" in str(error.value)
+        assert "ACCESS_SECRET" not in str(error.value)
         assert not client.connected()
     else:
         client.login(opener=opener, timeout=5)
@@ -110,16 +124,19 @@ def test_subscription_stream_and_no_api_fallback(tmp_path, completion):
         assert request.headers["Authorization"] == "Bearer ACCESS_SECRET"
         payload = json.loads(request.content)
         assert payload["store"] is False and payload["stream"] is True
+        # Subscription models need not support legacy JSON mode. The editorial
+        # instructions request JSON, and Services validates it before saving.
+        assert "text" not in payload
         assert isinstance(payload["input"], list) and "max_output_tokens" not in payload
         data = {"type": "response.completed", "response": {"status": "completed", "output": [{"content": [{"type": "output_text", "text": json.dumps(content)}]}]}}
         return httpx.Response(200, text=("data: " + json.dumps(data) + "\n\n") if completion else "data: [DONE]\n\n")
     client = connected(tmp_path, handler)
     services = Services(client.store)
     services.chatgpt = client
-    config = Settings(mock=False, writer_provider="chatgpt", chatgpt_model="available")
+    config = Settings(writer_provider="chatgpt", chatgpt_model="available")
     if completion:
         result = author_locally(services, config, "NEVER_USE_API_KEY")
-        assert not result["article"]["mock"] and Path(result["path"]).exists()
+        assert Path(result["path"]).exists()
     else:
         with pytest.raises(ChatGPTError, match="끊겼"):
             services.write_article(config, "NEVER_USE_API_KEY", "topic")
@@ -150,5 +167,23 @@ def test_logout_preserves_mapping_and_clears_tokens(tmp_path):
 def test_subscription_image_preflight_does_not_consume_text(tmp_path):
     services = Services(Store(tmp_path))
     with pytest.raises(ServiceError, match="이미지"):
-        author_locally(services, Settings(mock=False, writer_provider="chatgpt", scheduled_image=True), "")
+        author_locally(services, Settings(writer_provider="chatgpt", scheduled_image=True), "")
     assert not services.store.articles()
+
+
+@pytest.mark.parametrize("event,code", [
+    ({"type": "error", "code": "unsupported_parameter", "message": "SECRET"}, "unsupported_parameter"),
+    ({"type": "response.failed", "response": {"error": {"code": "insufficient_quota", "message": "SECRET"}}}, "insufficient_quota"),
+    ({"type": "response.incomplete", "response": {"incomplete_details": {"reason": "max_output_tokens"}}}, "max_output_tokens"),
+    ({"type": "error", "error": {"code": "model_not_found"}}, "model_not_found"),
+    ({"type": "error", "code": "SECRET <token>"}, "unknown"),
+])
+def test_stream_failure_reports_code_without_message_or_saved_draft(tmp_path, event, code):
+    client = connected(tmp_path, lambda request: httpx.Response(200, text="data: " + json.dumps(event) + "\n\n"))
+    service = Services(client.store)
+    service.chatgpt = client
+    with pytest.raises(ChatGPTError) as exc:
+        service.write_article(Settings(writer_provider="chatgpt", chatgpt_model="test"), "NEVER_USE_API_KEY", "topic")
+    assert f"[{code}]" in str(exc.value)
+    assert "SECRET" not in str(exc.value)
+    assert not service.store.articles()

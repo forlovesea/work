@@ -79,10 +79,10 @@ try {
             <section class="module-map-panel" aria-labelledby="moduleMapTitle">
                 <div class="module-map-heading">
                     <h2 id="moduleMapTitle">전국 모듈 현황</h2>
-                    <label>장비명 <select id="moduleMapDevice">
+                    <select id="moduleMapDevice" aria-label="장비명">
                         <option value="">전체</option>
                         <option selected>Door LCD</option>
-                    </select></label>
+                    </select>
                     <strong id="moduleMapTotal">— 개</strong>
                 </div>
                 <p class="module-map-caption">설치 + 보관 · 전체 등록 기록 · 주소의 시·도 기준</p>

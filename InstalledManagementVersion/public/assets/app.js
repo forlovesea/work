@@ -1710,7 +1710,10 @@ function buildPrintableReport(isCustomerReport) {
                 const detailCell = addReportElement(detailRow, 'td', 'record-site-detail');
                 for (const [label, value] of details) {
                     const style = label === '설치장소(국소)' ? 'site-name' : label === '작업상태' ? 'site-status' : '';
-                    addReportElement(detailCell, 'div', style, `${label}: ${value}`);
+                    const field = addReportElement(detailCell, 'div', style, `${label}: ${value}`);
+                    if (style === 'site-status' && record.work_status === '작업완료') {
+                        field.classList.add('is-complete');
+                    }
                 }
                 detailCell.colSpan = 6;
             }
@@ -1755,7 +1758,7 @@ function buildPrintableReport(isCustomerReport) {
             }
             for (const field of group.querySelectorAll('.record-site-detail > div')) {
                 const highlight = customer && field.matches('.site-name, .site-status');
-                const ink = field.matches('.site-status') ? '863654' : '163E69';
+                const ink = field.matches('.site-status.is-complete') ? '863654' : '163E69';
                 lines.push(highlight ? paragraph(field.textContent, 24, ink, true) : paragraph(field.textContent));
             }
             const margins = ['top', 'left', 'bottom', 'right'].map(side =>

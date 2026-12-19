@@ -1782,7 +1782,7 @@ h2 {
         font-weight: 800;
         color: #163e69;
     }
-    .is-customer-report .site-status { color: #863654; }
+    .is-customer-report .site-status.is-complete { color: #863654; }
 
     .print-record-table {
         width: 100%;

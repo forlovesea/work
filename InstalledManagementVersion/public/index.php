@@ -443,6 +443,7 @@ try {
                         <span>내보내기 형식</span>
                         <select id="exportFormat">
                             <option value="pdf">PDF 문서</option>
+                            <option value="word">워드 문서 (.docx)</option>
                             <option value="csv">CSV 파일</option>
                             <option value="excel">Excel 통합 문서 (.xlsx)</option>
                         </select>

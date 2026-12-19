@@ -1770,6 +1770,20 @@ h2 {
         line-height: 1.8;
     }
 
+    .is-customer-report .print-record-table tbody {
+        break-inside: avoid;
+        print-color-adjust: exact;
+        -webkit-print-color-adjust: exact;
+    }
+    .is-customer-report .print-record-table td { background: var(--site-fill); }
+    .is-customer-report .record-site-detail { font-size: 9pt; }
+    .is-customer-report .site-name, .is-customer-report .site-status {
+        font-size: 11pt;
+        font-weight: 800;
+        color: #163e69;
+    }
+    .is-customer-report .site-status { color: #863654; }
+
     .print-record-table {
         width: 100%;
         border-collapse: collapse;

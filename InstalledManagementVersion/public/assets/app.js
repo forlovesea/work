@@ -723,7 +723,7 @@ function crc32(bytes) {
     return (crc ^ 0xffffffff) >>> 0;
 }
 
-function createZip(files) {
+function createZip(files, type = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet') {
     const encoder = new TextEncoder();
     const localParts = [];
     const centralParts = [];
@@ -773,7 +773,7 @@ function createZip(files) {
     endView.setUint32(16, offset, true);
 
     return new Blob([...localParts, ...centralParts, end], {
-        type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+        type,
     });
 }
 
@@ -1686,8 +1686,13 @@ function buildPrintableReport(isCustomerReport) {
         for (const heading of ['방문 날짜', '장비명', '기존 버전', '업그레이드 버전', 'Rack 수', 'Rack별 모듈 수']) {
             addReportElement(header, 'th', '', heading);
         }
-        const tbody = addReportElement(table, 'tbody');
-        for (const record of displayedRecords) {
+        const fills = ['EAF3FF', 'E6F6EF', 'FFF1DF', 'F2EDFF'];
+        for (const [index, record] of displayedRecords.entries()) {
+            const tbody = addReportElement(table, 'tbody');
+            if (isCustomerReport) {
+                tbody.dataset.fill = fills[index % fills.length];
+                tbody.style.setProperty('--site-fill', '#' + tbody.dataset.fill);
+            }
             const row = addReportElement(tbody, 'tr');
             for (const value of [
                 record.visit_date,
@@ -1702,8 +1707,11 @@ function buildPrintableReport(isCustomerReport) {
             const details = additionalRecordDetails(record);
             if (details.length) {
                 const detailRow = addReportElement(tbody, 'tr');
-                const detailCell = addReportElement(detailRow, 'td', 'record-site-detail',
-                    details.map(([label, value]) => `${label}: ${value}`).join('\n'));
+                const detailCell = addReportElement(detailRow, 'td', 'record-site-detail');
+                for (const [label, value] of details) {
+                    const style = label === '설치장소(국소)' ? 'site-name' : label === '작업상태' ? 'site-status' : '';
+                    addReportElement(detailCell, 'div', style, `${label}: ${value}`);
+                }
                 detailCell.colSpan = 6;
             }
         }
@@ -1722,6 +1730,84 @@ function buildPrintableReport(isCustomerReport) {
     }
 
     addReportElement(printReport, 'p', 'print-footer', `Installed Management Version · ${reportDate}`);
+}
+
+﻿function buildWordDocument(report) {
+    const mime = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+    const schema = 'http://schemas.openxmlformats.org';
+    const customer = report.classList.contains('is-customer-report');
+    const body = [];
+    function paragraph(value, size = 19, color = '24364B', bold = false, keep = false) {
+        const text = xmlEscape(value).split(/\r?\n/).map(line =>
+            `<w:t xml:space="preserve">${line}</w:t>`).join('<w:br/>');
+        return `<w:p><w:pPr>${keep ? '<w:keepNext/>' : ''}<w:spacing w:before="${keep ? 140 : 0}" w:after="65"/></w:pPr>` +
+            `<w:r><w:rPr><w:rFonts w:ascii="Calibri" w:eastAsia="맑은 고딕"/>${bold ? '<w:b/>' : ''}` +
+            `<w:color w:val="${color}"/><w:sz w:val="${size}"/></w:rPr>${text}</w:r></w:p>`;
+    }
+
+    function siteTable(table) {
+        const headings = Array.from(table.tHead.rows[0].cells, cell => cell.textContent);
+        for (const group of table.tBodies) {
+            const values = Array.from(group.rows[0].cells, cell => cell.textContent);
+            const lines = [paragraph(`${values[0]}   ·   ${values[1]}`, 21, '244B64', true)];
+            for (let i = 2; i < values.length; i += 2) {
+                lines.push(paragraph(`${headings[i]}: ${values[i]}    |    ${headings[i + 1]}: ${values[i + 1]}`));
+            }
+            for (const field of group.querySelectorAll('.record-site-detail > div')) {
+                const highlight = customer && field.matches('.site-name, .site-status');
+                const ink = field.matches('.site-status') ? '863654' : '163E69';
+                lines.push(highlight ? paragraph(field.textContent, 24, ink, true) : paragraph(field.textContent));
+            }
+            const margins = ['top', 'left', 'bottom', 'right'].map(side =>
+                `<w:${side} w:w="125" w:type="dxa"/>`).join('');
+            body.push(`<w:tbl><w:tblPr><w:tblW w:w="9900" w:type="dxa"/><w:tblCellMar>${margins}</w:tblCellMar></w:tblPr>` +
+                '<w:tblGrid><w:gridCol w:w="9900"/></w:tblGrid><w:tr><w:trPr><w:cantSplit/></w:trPr>' +
+                `<w:tc><w:tcPr><w:tcW w:w="9900" w:type="dxa"/><w:shd w:val="clear" w:fill="${group.dataset.fill || 'F5F7FA'}"/>` +
+                `</w:tcPr>${lines.join('')}</w:tc></w:tr></w:tbl>`, paragraph('', 6));
+        }
+    }
+
+    // Read only the printable view, including its filtered and masked field values.
+    function append(node) {
+        if (node.matches('table')) {
+            siteTable(node);
+        } else if (node.matches('.print-status-dashboard')) {
+            append(node.querySelector('h2'));
+            append(node.querySelector('.print-status-caption'));
+            const stacks = node.querySelectorAll('.device-stack');
+            for (const stack of stacks) body.push(paragraph(stack.getAttribute('aria-label'), 17));
+            if (!stacks.length) body.push(paragraph('표시할 작업 현황이 없습니다.'));
+        } else if (node.matches('.print-meta, .print-summary-grid')) {
+            let items = [];
+            for (const item of node.children) {
+                if (item.matches('h3')) {
+                    if (items.length) body.push(paragraph(items.join('   ·   ')));
+                    items = [];
+                    append(item);
+                } else {
+                    items.push(item.querySelector('span').textContent + ' ' + item.querySelector('strong').textContent);
+                }
+            }
+            body.push(paragraph(items.join('   ·   ')));
+        } else if (node.matches('h1,h2,h3')) {
+            body.push(paragraph(node.textContent, { H1: 34, H2: 26, H3: 21 }[node.tagName], '184C62', true, true));
+        } else if (node.matches('p')) {
+            const small = node.matches('.print-kicker, .print-footer, .print-status-caption');
+            body.push(small ? paragraph(node.textContent, 17, '526679') : paragraph(node.textContent));
+        } else {
+            for (const child of node.children) append(child);
+        }
+    }
+    append(report);
+    const section = '<w:sectPr><w:pgSz w:w="11906" w:h="16838"/><w:pgMar w:top="950" w:right="990" w:bottom="950" w:left="990" w:header="450" w:footer="450" w:gutter="0"/></w:sectPr>';
+    return createZip([
+        { name: '[Content_Types].xml', content: `<Types xmlns="${schema}/package/2006/content-types">` +
+            '<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>' +
+            `<Override PartName="/word/document.xml" ContentType="${mime}.main+xml"/></Types>` },
+        { name: '_rels/.rels', content: `<Relationships xmlns="${schema}/package/2006/relationships">` +
+            `<Relationship Id="rId1" Type="${schema}/officeDocument/2006/relationships/officeDocument" Target="word/document.xml"/></Relationships>` },
+        { name: 'word/document.xml', content: `<w:document xmlns:w="${schema}/wordprocessingml/2006/main"><w:body>${body.join('')}${section}</w:body></w:document>` },
+    ], mime);
 }
 
 function showExportMessage(message, isError = false) {
@@ -1747,8 +1833,22 @@ function exportResults() {
         return;
     }
 
-    exportCsv();
     buildPrintableReport(reportFormat.checked);
+    if (exportFormat.value === 'word') {
+        try {
+            const filename = exportBaseName() + (reportFormat.checked ? '_보고서' : '');
+            downloadBlob(buildWordDocument(printReport), filename + '.docx');
+            showExportMessage('워드 문서를 다운로드했습니다.');
+        } catch (error) {
+            console.error(error);
+            showExportMessage('워드 문서를 만들지 못했습니다.', true);
+        } finally {
+            printReport.replaceChildren();
+            printReport.className = 'print-report';
+        }
+        return;
+    }
+    exportCsv();
     const originalTitle = document.title;
     document.title = `${exportBaseName()}${reportFormat.checked ? '_보고서' : ''}`;
     showExportMessage('CSV 파일을 다운로드했습니다. 인쇄 창에서 PDF로 저장해 주세요.');
@@ -2376,7 +2476,7 @@ historyList.addEventListener('click', (event) => {
     }
 });
 function updateExportOptions() {
-    reportOption.hidden = exportFormat.value !== 'pdf';
+    reportOption.hidden = !['pdf', 'word'].includes(exportFormat.value);
     showExportMessage(exportFormat.value === 'pdf'
         ? 'PDF 저장을 선택하면 CSV 파일도 함께 다운로드됩니다.'
         : '현재 조회된 목록을 선택한 파일 형식으로 내보냅니다.');

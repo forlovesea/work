@@ -31,6 +31,7 @@ try {
     <script src="assets/module-map.js?v=<?php echo filemtime(__DIR__ . '/assets/module-map.js'); ?>" defer></script>
     <script src="assets/contact-privacy.js?v=<?php echo filemtime(__DIR__ . '/assets/contact-privacy.js'); ?>" defer></script>
     <script src="assets/connections.js?v=<?php echo filemtime(__DIR__ . '/assets/connections.js'); ?>" defer></script>
+    <script src="assets/photos.js?v=<?php echo filemtime(__DIR__ . '/assets/photos.js'); ?>" defer></script>
     <script src="assets/app.js?v=<?php echo filemtime(__DIR__ . '/assets/app.js'); ?>" defer></script>
 </head>
 <body>
@@ -320,6 +321,14 @@ try {
                     <textarea id="installationNotes" name="notes" rows="4" maxlength="2000"
                               placeholder="설치 시 특이사항을 기록하세요"></textarea>
                 </label>
+                <section id="photoField" aria-label="설치 사진">
+                    <strong>설치 사진 <span id="photoCount">0 / 10</span></strong>
+                    <button type="button" class="secondary-button" id="photoAdd">등록</button>
+                    <input type="file" id="photoFiles" accept="image/jpeg,image/png" multiple hidden>
+                    <p class="contacts-hint">JPEG·PNG 최대 10장 · 더블클릭하거나 두 번 터치하면 크게 볼 수 있습니다. 큰 사진은 자동으로 축소됩니다.</p>
+                    <div id="photoStatus" role="status"></div>
+                    <div id="photoList" class="photo-list"></div>
+                </section>
                 <div class="form-footer">
                     <p id="formMessage" class="form-message" role="status" aria-live="polite"></p>
                     <div class="form-actions">
@@ -497,6 +506,17 @@ try {
         </section>
         <footer class="page-footer">Installed Management Version</footer>
     </main>
+    <dialog id="photoDialog" aria-label="설치 사진">
+        <img alt="설치 사진 확대">
+        <canvas hidden></canvas>
+        <div id="photoTools" hidden>
+            <button type="button" id="photoRotate">90° 회전</button>
+            <label>자르기 <input type="range" min="1" max="4" step=".05" value="1"></label>
+            <span>사진을 끌어 위치 조정</span>
+            <button type="button" id="photoApply">적용</button>
+        </div>
+        <div class="photo-actions"><a download>다운로드</a><button type="button" id="photoClose">닫기</button></div>
+    </dialog>
     <dialog id="locationMatchDialog" class="location-match-dialog" aria-labelledby="locationMatchTitle" aria-describedby="locationMatchCount">
         <div class="location-match-heading">
             <h2 id="locationMatchTitle">중복·유사 설치장소 확인</h2>

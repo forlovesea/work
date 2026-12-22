@@ -1899,6 +1899,7 @@ function createRecordCard(record, index = 0) {
         main.append(detail);
     }
 
+    if (record.photos?.length) installationPhotos.show(main, record.photos);
     const rackSummary = document.createElement('div');
     rackSummary.className = 'record-racks';
     const rackLabel = document.createElement('span');
@@ -1974,6 +1975,7 @@ function startEditingRecord(record, returnToQuery = false) {
     previousRecordSelect.value = '';
     setEditMode(record.id);
     editingRevision = Number(record.revision);
+    installationPhotos.reset(record.photos);
     fillAdditionalFields(record);
     setFormMessage(`${record.visit_date} ${record.device_name} 기록을 수정 중입니다.`);
     setActiveTab('entry');
@@ -1994,6 +1996,7 @@ function restoreEditedRecordPosition(position) {
 function resetEntryForm() {
     editReturnPosition = null;
     recordForm.reset();
+    installationPhotos.reset();
     fillAdditionalFields();
     visitDateInput.value = today();
     deviceSelect.value = [...deviceSelect.options].some((option) => option.value === 'SMU02C + Door LCD')
@@ -2607,6 +2610,7 @@ function chooseLocationMatch(matches, editOnly = false) {
 let isSubmittingRecord = false;
 recordForm.addEventListener('submit', async (event) => {
     event.preventDefault();
+    if (installationPhotos.busy) return setFormMessage('사진 처리 후 저장해 주세요.', true);
     if (isSubmittingRecord) return;
     if (!recordForm.reportValidity()) {
         return;
@@ -2648,6 +2652,7 @@ recordForm.addEventListener('submit', async (event) => {
                 phone: row.querySelector('[data-contact-field="phone"]').value.trim(),
             })).filter((contact) => contact.name || contact.phone),
             notes: notesInput.value.trim(),
+            photos: installationPhotos.payload(),
             work_status: workStatusInput.value,
             visit_schedule: visitScheduleValue(),
             work_status_other: workStatusInput.value === '기타' ? workStatusOtherInput.value.trim() : '',

@@ -18,17 +18,19 @@ function respond(int $status, array $payload): void
 require_once dirname(__DIR__) . '/lib/auth.php';
 require_once dirname(__DIR__) . '/lib/contact-privacy.php';
 require_once dirname(__DIR__) . '/lib/visit-schedule.php';
+require_once dirname(__DIR__) . '/lib/photos.php';
 
 function readJsonRequest(): array
 {
     if (strpos($_SERVER['CONTENT_TYPE'] ?? '', 'application/json') !== 0) {
         respond(415, ['error' => 'JSON 형식의 요청만 처리할 수 있습니다.']);
     }
-    $rawInput = file_get_contents('php://input', false, null, 0, 2000001);
+    $limit = isAppAuthenticated() ? 7800000 : 2000000;
+    $rawInput = file_get_contents('php://input', false, null, 0, $limit + 1);
     if ($rawInput === false) {
         respond(400, ['error' => '요청 데이터를 읽을 수 없습니다.']);
     }
-    if (strlen($rawInput) > 2000000) {
+    if (strlen($rawInput) > $limit) {
         respond(413, ['error' => '요청 데이터가 너무 큽니다.']);
     }
     try {
@@ -218,7 +220,7 @@ function loadData(PDO $database, array $filters): array
 {
     [$conditions, $parameters] = filterConditions($filters);
 
-    $sql = 'SELECT id, revision, visit_date, device_name, existing_version, upgrade_version, door_existing_version, door_upgrade_version,
+    $sql = 'SELECT id, revision, (SELECT group_concat(position || char(58) || id) FROM record_photos WHERE record_id = records.id) AS photo_ids, visit_date, device_name, existing_version, upgrade_version, door_existing_version, door_upgrade_version,
                    rack_count, module_counts, rack_names, category, region, site_name, address, contacts_json, notes,
                    work_status, work_status_other, visit_schedule, stored_module_count, created_at
             FROM records';
@@ -232,6 +234,7 @@ function loadData(PDO $database, array $filters): array
     $records = $recordQuery->fetchAll();
 
     foreach ($records as &$record) {
+        $record['photos'] = photoIds($record);
         $record['notes'] = userNotes($record['notes'] ?? '');
         $record['id'] = (int) $record['id'];
         $record['rack_count'] = (int) $record['rack_count'];
@@ -266,7 +269,7 @@ function loadData(PDO $database, array $filters): array
     }
     unset($mapRecord);
     $inputHistory = $database->query(
-        'SELECT id, revision, visit_date, device_name, existing_version, upgrade_version, door_existing_version, door_upgrade_version,
+        'SELECT id, revision, (SELECT group_concat(position || char(58) || id) FROM record_photos WHERE record_id = records.id) AS photo_ids, visit_date, device_name, existing_version, upgrade_version, door_existing_version, door_upgrade_version,
                 rack_count, module_counts, rack_names, category, region, site_name, address, contacts_json, notes,
                 work_status, work_status_other, visit_schedule, stored_module_count
          FROM records
@@ -275,6 +278,7 @@ function loadData(PDO $database, array $filters): array
     )->fetchAll();
 
     foreach ($inputHistory as &$record) {
+        $record['photos'] = photoIds($record);
         $record['notes'] = userNotes($record['notes'] ?? '');
         $record['id'] = (int) $record['id'];
         $record['rack_count'] = (int) $record['rack_count'];
@@ -640,8 +644,10 @@ try {
         respond(429, ['error' => '최근 5분 활동 세션이 20개입니다. 잠시 후 다시 시도해 주세요.']);
     }
     $database = connectDatabase();
+    initializePhotos($database);
 
     if ($_SERVER['REQUEST_METHOD'] === 'GET') {
+        if ($requestAction === 'photo') servePhoto($database);
         if (($_GET['action'] ?? '') === 'dashboard_records') {
             $filters = validatedFilters($_GET);
             if ($filters['device'] === '' || $filters['work_status'] === '') respond(422, ['error' => '장비와 작업상태를 선택해 주세요.']);
@@ -820,6 +826,7 @@ try {
             $validated['record']['stored_module_count'],
             $recordId,
         ]);
+        savePhotos($database, $recordId, $input, $changes);
         if ($changes !== []) {
             recordActivity($database, 'update', $recordId, $newRecord, ['changes' => $changes]);
         }
@@ -1070,6 +1077,7 @@ try {
         $record['stored_module_count'],
     ]);
     $recordId = (int) $database->lastInsertId();
+    savePhotos($database, $recordId, $input);
     recordActivity($database, 'create', $recordId, [
         'visit_date' => $visitDate,
         'device_name' => $deviceName,

@@ -2027,3 +2027,22 @@ h2 {
     .connection-counts { font-size: 13px; }
     .connection-table-scroll th, .connection-table-scroll td { padding: 10px 12px; }
 }
+
+#photoField { margin: 22px 0; font-size: 14px; }
+#photoCount { color: var(--accent); margin: 0 12px 0 4px; }
+#photoStatus { color: #b23929; }
+.photo-list { display: flex; flex-wrap: wrap; gap: 10px; margin-top: 10px; }
+.photo-list > div { width: 108px; text-align: center; background: white; border: 1px solid var(--line); border-radius: 10px; overflow: hidden; }
+.photo-list button, .photo-list a { padding: 6px 9px; border: 0; background: none; color: var(--accent-dark); font-size: 13px; cursor: pointer; }
+.photo-list button:first-child { display: block; padding: 0; width: 100%; touch-action: manipulation; cursor: zoom-in; }
+.photo-list img { display: block; width: 100%; height: 82px; object-fit: cover; }
+.photo-list a { display: block; border-top: 1px solid var(--line); }
+#photoDialog { border: 0; background: #101723; color: white; padding: 12px; width: 100vw; max-width: 100%; height: 100vh; height: 100dvh; max-height: 100%; }
+#photoDialog[open] { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+#photoDialog::backdrop { background: #101723; }
+#photoDialog img { min-height: 0; flex: 1; width: 100%; object-fit: contain; }
+#photoDialog canvas { max-height: 65vh; max-height: 65dvh; max-width: 100%; margin: auto; touch-action: none; cursor: move; }
+#photoTools:not([hidden]), .photo-actions { display: flex; justify-content: center; gap: 10px; align-items: center; flex-wrap: wrap; font-size: 13px; }
+#photoDialog button, #photoDialog a { color: white; border: 1px solid #64748b; border-radius: 8px; background: #25354e; padding: 10px 16px; cursor: pointer; font-size: 14px; }
+#photoDialog #photoApply { background: var(--accent); }
+#photoDialog input { width: 110px; vertical-align: middle; }

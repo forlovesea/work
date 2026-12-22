@@ -403,6 +403,7 @@ try {
                         <span>장비명</span>
                         <select id="deviceFilter">
                             <option value="">전체 장비</option>
+                            <option value="Door LCD" selected>Door LCD</option>
                         </select>
                     </label>
                     <label class="field">

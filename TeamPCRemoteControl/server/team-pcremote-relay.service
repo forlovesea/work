@@ -1,0 +1,23 @@
+[Unit]
+Description=TeamPCRemoteControl TLS Relay and email confirmation
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+User=team-pcremote
+Group=team-pcremote
+EnvironmentFile=/etc/team-pcremote/relay.env
+ExecStart=/usr/bin/python3 -B /opt/team-pcremote/relay.py --port 51000 --cert /etc/team-pcremote/fullchain.pem --key /etc/team-pcremote/privkey.pem
+StateDirectory=team-pcremote
+StateDirectoryMode=0700
+UMask=0077
+NoNewPrivileges=yes
+PrivateTmp=yes
+ProtectSystem=strict
+ProtectHome=yes
+Restart=on-failure
+RestartSec=10
+MemoryMax=1G
+
+[Install]
+WantedBy=multi-user.target

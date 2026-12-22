@@ -1,0 +1,12 @@
+**/bin/
+**/obj/
+**/__pycache__/
+release/
+*.pfx
+*.pem
+relay.env
+docs/qa/
+
+members.txt
+*.sqlite3*
+*.key

@@ -1,0 +1,3 @@
+* text=auto
+server/* text eol=lf
+*.exe binary

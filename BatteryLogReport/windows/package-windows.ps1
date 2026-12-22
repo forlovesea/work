@@ -1,7 +1,8 @@
+param([string]$PackageDirectory)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot
-$name = 'BatteryLogReport-Windows-x64-1.0.1'
-$package = Join-Path $project ('releases/' + $name)
+$name = 'BatteryLogReport-Windows-x64-1.0.5'
+if ($PackageDirectory) { $package = [IO.Path]::GetFullPath($PackageDirectory) } else { $package = Join-Path $project ('releases/' + $name) }
 $archive = Join-Path $project ('releases/' + $name + '.zip')
 $temporary = $archive + '.tmp'
 if (Test-Path -LiteralPath $temporary) { throw 'Temporary archive already exists; inspect it before rerunning.' }

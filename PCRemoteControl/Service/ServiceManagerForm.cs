@@ -10,6 +10,7 @@ namespace PCRemoteControl;
 sealed class ServiceManagerForm : Form
 {
     readonly TextBox server = new() { Text = "61.105.141.21", Dock = DockStyle.Fill, MaxLength = 255 };
+    readonly TextBox connectAddress = new() { Width = 280, MaxLength = 45, PlaceholderText = "선택: 10.0.0.3", AccessibleName = "접속 IP (선택)" };
     readonly NumericUpDown port = new() { Minimum = 1, Maximum = 65535, Value = 61000, Dock = DockStyle.Fill };
     readonly TextBox name = new() { Text = Environment.MachineName + " (Service)", Dock = DockStyle.Fill, MaxLength = 80 };
     readonly NumericUpDown reconnectAttempts = new() { Minimum = 0, Maximum = 10, Value = 3, Width = 60, AccessibleName = "재접속 횟수" };
@@ -35,18 +36,22 @@ sealed class ServiceManagerForm : Form
 
     public ServiceManagerForm()
     {
-        Text = "PCRemoteControl v0.4.1 · TARGET 서비스 관리";
-        Size = new Size(820, 750); MinimumSize = new Size(720, 650); StartPosition = FormStartPosition.CenterScreen;
+        Text = "PCRemoteControl v0.4.5 · TARGET 서비스 관리";
+        Size = new Size(820, 820); MinimumSize = new Size(720, 740); StartPosition = FormStartPosition.CenterScreen;
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 10 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));
         for (int i = 0; i < 10; i++) layout.RowStyles.Add(new RowStyle(SizeType.AutoSize));
         layout.RowStyles[7] = new RowStyle(SizeType.Percent, 40); layout.RowStyles[9] = new RowStyle(SizeType.Percent, 60);
         void Wide(Control control, int row) { layout.Controls.Add(control, 0, row); layout.SetColumnSpan(control, 2); }
-        Wide(new Label { Text = "최초 한 번 설치하면 로그인 전에도 자동 실행됩니다. 이 관리 창을 닫아도 서비스는 계속 동작합니다.", AutoSize = true, MaximumSize = new Size(740, 0) }, 0);
+        Wide(new Label { Text = "로그인 전에도 자동 실행됩니다. 서비스 장애 시 자동 복구합니다. 중지하려면 서비스 중지 버튼을 사용하세요.", AutoSize = true, MaximumSize = new Size(740, 0) }, 0);
         layout.Controls.Add(new Label { Text = "Relay 주소", AutoSize = true }, 0, 1); layout.Controls.Add(server, 1, 1);
         layout.Controls.Add(new Label { Text = "포트", AutoSize = true }, 0, 2); layout.Controls.Add(port, 1, 2);
         layout.Controls.Add(new Label { Text = "TARGET 이름", AutoSize = true }, 0, 3); layout.Controls.Add(name, 1, 3);
         var serviceOptions = new FlowLayoutPanel { AutoSize = true, Dock = DockStyle.Fill, FlowDirection = FlowDirection.TopDown };
+        var route = new FlowLayoutPanel { AutoSize = true };
+        route.Controls.Add(new Label { Text = "접속 IP (선택)", AutoSize = true }); route.Controls.Add(connectAddress);
+        serviceOptions.Controls.Add(route);
+        serviceOptions.Controls.Add(new Label { Text = "내부망: 접속 IP로 연결, 인증서는 Relay 주소로 검증 · 빈칸이면 Relay 주소로 연결", AutoSize = true, MaximumSize = new Size(680, 0) });
         var retries = new FlowLayoutPanel { AutoSize = true };
         retries.Controls.Add(new Label { Text = "재접속 횟수 (0=사용 안 함)", AutoSize = true }); retries.Controls.Add(reconnectAttempts);
         serviceOptions.Controls.Add(retries); serviceOptions.Controls.Add(status);
@@ -173,6 +178,7 @@ sealed class ServiceManagerForm : Form
             if (File.Exists(Path.Combine(Program.DataDirectory, "config.json")))
             {
                 var config = ServiceConfig.Load(); server.Text = config.Server; port.Value = config.Port;
+                connectAddress.Text = config.ConnectAddress;
                 name.Text = config.Name; reconnectAttempts.Value = config.ReconnectAttempts;
                 sharedDirectory = config.SharedDirectory; UpdateSharedDirectoryLabel();
             }
@@ -196,13 +202,18 @@ sealed class ServiceManagerForm : Form
         if (busy) return;
         if (action == "Install" && (string.IsNullOrWhiteSpace(server.Text) || string.IsNullOrWhiteSpace(name.Text)))
         { MessageBox.Show(this, "Relay 주소와 TARGET 이름을 입력하세요."); return; }
+        if (action == "Install")
+        {
+            try { ServiceConfig.NormalizeConnectAddress(connectAddress.Text); }
+            catch (ArgumentException ex) { MessageBox.Show(this, ex.Message); return; }
+        }
         busy = true; timer.Stop(); install.Enabled = start.Enabled = stop.Enabled = remove.Enabled = false;
         selectSharedFolder.Enabled = openSharedFolder.Enabled = false;
-        server.Enabled = port.Enabled = name.Enabled = reconnectAttempts.Enabled = false; status.Text = "TARGET 서비스 작업 중…";
+        server.Enabled = connectAddress.Enabled = port.Enabled = name.Enabled = reconnectAttempts.Enabled = false; status.Text = "TARGET 서비스 작업 중…";
         try
         {
             string result = await ServiceManagement.Execute(action, server.Text.Trim(), (int)port.Value, name.Text.Trim(),
-                (int)reconnectAttempts.Value, sharedDirectory);
+                (int)reconnectAttempts.Value, sharedDirectory, connectAddress.Text);
             details.Text = "작업 완료" + Environment.NewLine + result;
             if (action != "Remove")
             {
@@ -214,7 +225,7 @@ sealed class ServiceManagerForm : Form
         finally
         {
             busy = false; install.Enabled = true; selectSharedFolder.Enabled = openSharedFolder.Enabled = true;
-            server.Enabled = port.Enabled = name.Enabled = reconnectAttempts.Enabled = true; RefreshState(); timer.Start();
+            server.Enabled = connectAddress.Enabled = port.Enabled = name.Enabled = reconnectAttempts.Enabled = true; RefreshState(); timer.Start();
         }
     }
 }
@@ -240,7 +251,7 @@ static class ServiceManagement
         }
         finally { CloseServiceHandle(manager); }
     }
-    internal static ProcessStartInfo Command(string script, string action, string server, int port, string name, int reconnectAttempts = 3, string sharedDirectory = "")
+    internal static ProcessStartInfo Command(string script, string action, string server, int port, string name, int reconnectAttempts = 3, string sharedDirectory = "", string connectAddress = "")
     {
         if (action is not ("Install" or "Start" or "Stop" or "Remove")) throw new ArgumentException("Unknown service action.");
         var info = new ProcessStartInfo(Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.System), @"WindowsPowerShell\v1.0\powershell.exe"))
@@ -252,9 +263,14 @@ static class ServiceManagement
         info.ArgumentList.Add(reconnectAttempts.ToString(System.Globalization.CultureInfo.InvariantCulture));
         info.ArgumentList.Add("-SharedDirectory");
         info.ArgumentList.Add(string.IsNullOrWhiteSpace(sharedDirectory) ? "" : SharedFolderPath.Normalize(sharedDirectory));
+        if (action == "Install")
+        {
+            info.ArgumentList.Add("-ConnectAddress");
+            info.ArgumentList.Add(ServiceConfig.NormalizeConnectAddress(connectAddress));
+        }
         return info;
     }
-    public static async Task<string> Execute(string action, string server, int port, string name, int reconnectAttempts = 3, string sharedDirectory = "")
+    public static async Task<string> Execute(string action, string server, int port, string name, int reconnectAttempts = 3, string sharedDirectory = "", string connectAddress = "")
     {
 #pragma warning disable IL3000 // Installation intentionally requires the bundled distribution.
         if (typeof(ServiceManagement).Assembly.Location.Length != 0) throw new IOException("배포 폴더의 단일 EXE를 실행하세요. 개발용 빌드는 서비스 설치에 사용할 수 없습니다.");
@@ -273,7 +289,7 @@ static class ServiceManagement
             using var reader = new StreamReader(embedded);
             await File.WriteAllTextAsync(script, await reader.ReadToEndAsync(), new UTF8Encoding(true));
             File.Copy(Environment.ProcessPath!, Path.Combine(folder, "PCRemoteControl.Service.exe"));
-            using var process = Process.Start(Command(script, action, server, port, name, reconnectAttempts, sharedDirectory)) ?? throw new IOException("설치 작업을 시작하지 못했습니다.");
+            using var process = Process.Start(Command(script, action, server, port, name, reconnectAttempts, sharedDirectory, connectAddress)) ?? throw new IOException("설치 작업을 시작하지 못했습니다.");
             Task<string> output = process.StandardOutput.ReadToEndAsync(), error = process.StandardError.ReadToEndAsync();
             await process.WaitForExitAsync();
             string result = (await output) + (await error);

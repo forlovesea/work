@@ -1,11 +1,11 @@
-﻿using System.Buffers.Binary;
+using System.Buffers.Binary;
 using System.Text.Json;
 using PCRemoteControl;
 
 static class Program
 {
     public const string ServiceName = "PCRemoteControlTest";
-    public static string DataDirectory => Path.Combine(Path.GetTempPath(), "PCRemoteControlTests-unused");
+    public static string DataDirectory { get; } = Path.Combine(Path.GetTempPath(), "PCRemoteControlTests-" + Guid.NewGuid().ToString("N"));
     [STAThread]
     static void Main(string[] args)
     {
@@ -14,6 +14,18 @@ static class Program
     }
     static async Task Run(bool noUi)
     {
+        using (var monitor = new ServiceWatchdog())
+        {
+            monitor.Pulse(1000);
+            Check(!monitor.ShouldRecover(90999, false), "normal wait is tolerated");
+            Check(!monitor.ShouldRecover(91000, false), "first stale sample allows resume after sleep");
+            monitor.Pulse(92000);
+            Check(!monitor.ShouldRecover(96000, false), "progress cancels pending recovery");
+            Check(!monitor.ShouldRecover(182000, false) && monitor.ShouldRecover(187000, false), "confirmed stalled loop triggers recovery");
+            Check(!monitor.ShouldRecover(192000, true), "administrator stop suppresses recovery");
+            monitor.Suspend();
+            Check(!monitor.ShouldRecover(300000, false) && !monitor.ShouldRecover(400000, false), "credential and certificate waits are intentional");
+        }
         if (!noUi)
         using (var form = new ServiceManagerForm())
         {
@@ -26,7 +38,7 @@ static class Program
             form.DrawToBitmap(preview, new Rectangle(Point.Empty, form.Size));
             Directory.CreateDirectory("ServiceTests/obj");
             preview.Save("ServiceTests/obj/manager-preview.png");
-            Check(form.Text.Contains("0.4.1"), "single EXE manager form initializes");
+            Check(form.Text.Contains("0.4.5"), "single EXE manager form initializes");
             form.Close();
         }
         var recovery = new SessionReconnect();
@@ -54,6 +66,42 @@ static class Program
         Check(invalidShortcut, "unknown shortcut rejected before injecting input");
         var oldConfig = JsonSerializer.Deserialize<ServiceConfig>("""{"Server":"relay","Port":61000,"Id":"id","Name":"target","ProtectedKey":"test","HideTargetScreen":true}""")!;
         Check(oldConfig.ReconnectAttempts == 3, "existing service settings default to three retries");
+        Check(oldConfig.ConnectAddress == "", "legacy service settings keep using the Relay address");
+        var routedConfig = oldConfig with { Server = "61.105.141.21", ConnectAddress = "10.0.0.3" };
+        var roundTrip = JsonSerializer.Deserialize<ServiceConfig>(JsonSerializer.Serialize(routedConfig))!;
+        Check(roundTrip.Server == "61.105.141.21" && roundTrip.ConnectAddress == "10.0.0.3" &&
+            roundTrip.Id == oldConfig.Id && roundTrip.ProtectedKey == oldConfig.ProtectedKey,
+            "route settings preserve certificate identity and existing device credentials");
+        Directory.CreateDirectory(DataDirectory);
+        string configPath = Path.Combine(DataDirectory, "config.json");
+        try
+        {
+            File.WriteAllText(configPath, JsonSerializer.Serialize(routedConfig with { ConnectAddress = " 10.0.0.3 " }));
+            var loaded = ServiceConfig.Load();
+            Check(loaded.Server == "61.105.141.21" && loaded.ConnectAddress == "10.0.0.3",
+                "service loads and normalizes saved LAN routing on startup");
+            File.WriteAllText(configPath, JsonSerializer.Serialize(routedConfig with { ConnectAddress = "" }));
+            Check(ServiceConfig.Load().ConnectAddress == "", "saved cleared route restores direct Relay connection");
+        }
+        finally { File.Delete(configPath); Directory.Delete(DataDirectory); }
+        Check(ServiceConfig.NormalizeConnectAddress(" 10.0.0.3 ") == "10.0.0.3" &&
+            ServiceConfig.NormalizeConnectAddress(" ") == "" && ServiceConfig.NormalizeConnectAddress(null) == "",
+            "connection address trims whitespace and allows clearing the override");
+        Check(ServiceConfig.NormalizeConnectAddress("::1") == "::1", "IPv6 connection address is accepted");
+        foreach (string invalid in new[] { "10.0.0.3:61000", "https://10.0.0.3", "relay.example.com", "10.0.0.999" })
+        {
+            bool rejected = false;
+            try { ServiceManagement.Command("test.ps1", "Install", "relay", 61000, "target", connectAddress: invalid); }
+            catch (ArgumentException) { rejected = true; }
+            Check(rejected, "invalid connection address is rejected: " + invalid);
+        }
+        var routeCommand = ServiceManagement.Command("test.ps1", "Install", "61.105.141.21", 61000, "target", connectAddress: " 10.0.0.3 ");
+        Check(routeCommand.ArgumentList[routeCommand.ArgumentList.IndexOf("-ConnectAddress") + 1] == "10.0.0.3" &&
+            routeCommand.ArgumentList[routeCommand.ArgumentList.IndexOf("-Server") + 1] == "61.105.141.21",
+            "installer receives separate TCP endpoint and TLS identity");
+        var clearRouteCommand = ServiceManagement.Command("test.ps1", "Install", "relay", 61000, "target");
+        Check(clearRouteCommand.ArgumentList[clearRouteCommand.ArgumentList.IndexOf("-ConnectAddress") + 1] == "",
+            "installer receives explicit empty override when clearing LAN routing");
         Check(oldConfig.SharedDirectory == Path.Combine(Program.DataDirectory, "Files"),
             "existing service settings keep the default shared folder");
         using (var serializedConfig = JsonDocument.Parse(JsonSerializer.Serialize(oldConfig)))

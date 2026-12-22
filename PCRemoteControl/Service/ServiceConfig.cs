@@ -4,6 +4,14 @@ namespace PCRemoteControl;
 
 sealed record ServiceConfig(string Server, int Port, string Id, string Name, string ProtectedKey)
 {
+    public string ConnectAddress { get; init; } = "";
+    internal static string NormalizeConnectAddress(string? address)
+    {
+        string value = address?.Trim() ?? "";
+        if (value.Length != 0 && !System.Net.IPAddress.TryParse(value, out _))
+            throw new ArgumentException("접속 IP에는 올바른 IP 주소를 입력하세요 (예: 10.0.0.3).");
+        return value;
+    }
     public int ReconnectAttempts { get; init; } = SessionReconnect.DefaultAttempts;
     public string SharedDirectory { get; init; } = Path.Combine(Program.DataDirectory, "Files");
     public static ServiceConfig Load()
@@ -18,7 +26,7 @@ sealed record ServiceConfig(string Server, int Port, string Id, string Name, str
             string sharedDirectory = SharedFolderPath.Normalize(value.SharedDirectory);
             SharedFolderPath.EnsureDoesNotContain(sharedDirectory, Program.DataDirectory,
                 "The service configuration directory cannot be shared.");
-            return value with { SharedDirectory = sharedDirectory };
+            return value with { SharedDirectory = sharedDirectory, ConnectAddress = NormalizeConnectAddress(value.ConnectAddress) };
         }
         catch (IOException ex) { throw new IOException("Invalid service shared folder.", ex); }
     }

@@ -1,4 +1,4 @@
-﻿using System.Runtime.InteropServices;
+using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.ComponentModel;
 using System.Text;
@@ -137,11 +137,6 @@ static class Desktop
     {
         using var original = CaptureBitmap(bounds);
         return FrameCodec.Encode(original, CursorShape(bounds));
-    }
-    public static RawVideoFrame CaptureVideo(Rectangle bounds)
-    {
-        using var original = CaptureBitmap(bounds);
-        return FrameCodec.ToVideoFrame(original);
     }
     static Bitmap CaptureBitmap(Rectangle bounds)
     {

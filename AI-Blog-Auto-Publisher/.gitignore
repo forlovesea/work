@@ -1,0 +1,12 @@
+__pycache__/
+.venv/
+build/
+dist/
+*.spec
+*.log
+*.sqlite*
+settings.json
+output/
+check*/
+testhome/
+BlogSmoke-*/

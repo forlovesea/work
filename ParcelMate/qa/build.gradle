@@ -1,0 +1,25 @@
+plugins { id 'java' }
+repositories { mavenCentral(); google() }
+configurations { aarLib }
+dependencies {
+    implementation files('../app/libs/core-3.5.3.jar')
+    compileOnly files(System.getenv('ANDROID_HOME')+'/platforms/android-35/android.jar')
+    testCompileOnly files(System.getenv('ANDROID_HOME')+'/platforms/android-35/android.jar')
+    testRuntimeOnly 'org.robolectric:android-all:15-robolectric-12650502'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.robolectric:robolectric:4.14.1'
+    aarLib 'androidx.test:monitor:1.7.2@aar'
+    aarLib 'androidx.test.espresso:espresso-idling-resource:3.6.1@aar'
+}
+sourceSets.main.java.srcDirs=['../app/src/main/java','src/main/java']
+tasks.withType(JavaCompile).configureEach {options.encoding='UTF-8'}
+tasks.register('extractLibs') {
+    doLast { configurations.aarLib.files.each { f -> copy { from zipTree(f); include 'classes.jar'; into "$buildDir/aar"; rename 'classes.jar', f.name+'.jar' } } }
+}
+test {
+    dependsOn extractLibs
+    classpath += fileTree("$buildDir/aar")
+    systemProperty 'robolectric.dependency.repo.url','https://repo.maven.apache.org/maven2'
+    testLogging {events 'passed','failed';exceptionFormat 'full'}
+    maxHeapSize='1600m'
+}

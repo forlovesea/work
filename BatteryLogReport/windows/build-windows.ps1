@@ -1,3 +1,4 @@
+param([string]$PackageDirectory)
 $ErrorActionPreference = 'Stop'
 $project = Split-Path $PSScriptRoot
 $workspace = Split-Path $project
@@ -5,11 +6,13 @@ $jdk = Get-ChildItem -LiteralPath (Join-Path $workspace 'BatteryWatch/android-ap
 if ($env:JAVA_HOME -and (Test-Path (Join-Path $env:JAVA_HOME 'bin/javac.exe'))) { $javaHomeForBuild = $env:JAVA_HOME } else { $javaHomeForBuild = $jdk.FullName }
 $build = Join-Path $PSScriptRoot 'build'
 $classes = Join-Path $build 'classes'
-$package = Join-Path $project 'releases/BatteryLogReport-Windows-x64-1.0.1'
+if ($PackageDirectory) { $package = [IO.Path]::GetFullPath($PackageDirectory) } else { $package = Join-Path $project 'releases/BatteryLogReport-Windows-x64-1.0.5' }
 New-Item -ItemType Directory -Path $classes,$package -Force | Out-Null
 $shared = Join-Path $project 'app/src/main/java/kr/co/batteryreport'
 $sources = @((Join-Path $shared 'LogAnalyzer.java'),(Join-Path $shared 'ReportImages.java'),(Join-Path $shared 'DocxReports.java'),(Join-Path $project 'tools/DesktopPainter.java'))
 $sources += @(Get-ChildItem -LiteralPath (Join-Path $PSScriptRoot 'src/kr/co/batteryreport') -Filter '*.java' | ForEach-Object FullName)
+$compiledAt = [TimeZoneInfo]::ConvertTimeBySystemTimeZoneId([DateTime]::UtcNow, 'Korea Standard Time').ToString('yyyy.MM.dd HH:mm:ss', [Globalization.CultureInfo]::InvariantCulture)
+[IO.File]::WriteAllText((Join-Path $classes 'build.properties'), ('compiledAt=' + $compiledAt), [Text.Encoding]::ASCII)
 & (Join-Path $javaHomeForBuild 'bin/javac.exe') --release 8 -encoding UTF-8 -d $classes @sources
 if ($LASTEXITCODE -ne 0) { throw 'Windows Java 8 compilation failed.' }
 $templates = Join-Path $classes 'templates'

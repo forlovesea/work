@@ -33,3 +33,16 @@ RMS_Server/TBC1000B.WinForms/Final/*.exe
 /AI_Blog_Auto_System_Phase1/ai-blog-auto-system/release/
 /Agilent34401A_RS232_Emulator/Release/*.exe
 /RMS_Server/Release/*.exe
+
+# Machine-specific environments and credentials
+.venv_release/
+Thumbs.db
+*.jks
+*.keystore
+*.pfx
+*-key.pem
+.env
+local.properties
+/InstalledManagementVersion/data/*
+!/InstalledManagementVersion/data/.gitignore
+!/InstalledManagementVersion/data/.gitkeep

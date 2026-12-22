@@ -1,6 +1,7 @@
-﻿# Run on the TARGET from an elevated Windows PowerShell. Does not change firewall/UAC/SAS policy.
+# Run on the TARGET from an elevated Windows PowerShell. Does not change firewall/UAC/SAS policy.
 param(
     [string]$Server,
+    [string]$ConnectAddress = '',
     [ValidateRange(1,65535)][int]$Port = 61000,
     [string]$Name = "$env:COMPUTERNAME (Service)",
     [switch]$Uninstall,
@@ -40,6 +41,9 @@ if ($Action -eq 'Stop' -or $Action -eq 'Remove') {
     return
 }
 if ([string]::IsNullOrWhiteSpace($Server) -or $Server.Length -gt 255 -or [string]::IsNullOrWhiteSpace($Name) -or $Name.Length -gt 80) { throw 'Invalid server/name.' }
+$ConnectAddress = $ConnectAddress.Trim()
+$parsedConnectAddress = $null
+if ($ConnectAddress.Length -gt 0 -and -not [Net.IPAddress]::TryParse($ConnectAddress, [ref]$parsedConnectAddress)) { throw 'Invalid connection IP address.' }
 if ([string]::IsNullOrWhiteSpace($SharedDirectory)) { $SharedDirectory = Join-Path $dataDir 'Files' }
 try { $SharedDirectory = [IO.Path]::GetFullPath($SharedDirectory) } catch { throw 'Invalid shared directory path.' }
 $shareRoot = [IO.Path]::GetPathRoot($SharedDirectory)
@@ -102,14 +106,17 @@ try {
     $protectedKey = [Convert]::ToBase64String([Security.Cryptography.ProtectedData]::Protect($keyBytes, $null, 'LocalMachine'))
     $sha = [Security.Cryptography.SHA256]::Create()
     try { $keyHash = ([BitConverter]::ToString($sha.ComputeHash($keyBytes))).Replace('-', '').ToLowerInvariant() } finally { $sha.Dispose() }
-    @{ Server=$Server; Port=$Port; Id=$deviceId; Name=$Name; ProtectedKey=$protectedKey; ReconnectAttempts=$ReconnectAttempts; SharedDirectory=$SharedDirectory } | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding UTF8
+    @{ Server=$Server; ConnectAddress=$ConnectAddress; Port=$Port; Id=$deviceId; Name=$Name; ProtectedKey=$protectedKey; ReconnectAttempts=$ReconnectAttempts; SharedDirectory=$SharedDirectory } | ConvertTo-Json | Set-Content -LiteralPath $configPath -Encoding UTF8
     $registration = @{}; $registration[$deviceId] = $keyHash
     $registration | ConvertTo-Json | Set-Content -LiteralPath (Join-Path $dataDir 'relay-registration.json') -Encoding UTF8
 } finally { [Array]::Clear($keyBytes, 0, $keyBytes.Length); $keyText = $null }
 if (-not $existing) {
     New-Service -Name $serviceName -BinaryPathName ('"{0}" --service' -f $exe) -StartupType Automatic -DisplayName 'PCRemoteControl TARGET (Login and Lock Screen)' | Out-Null
 }
-Invoke-ServiceCommand -Arguments @('description', $serviceName, 'Explicitly installed remote console access, including Windows login and lock screens. HOST email authentication required.')
+# Apply on updates as well as new installations. SCM repeats the final delay.
+Invoke-ServiceCommand -Arguments @('failure', $serviceName, 'reset=', '86400', 'actions=', 'restart/5000/restart/30000/restart/300000')
+Invoke-ServiceCommand -Arguments @('failureflag', $serviceName, '1')
+Invoke-ServiceCommand -Arguments @('description', $serviceName, 'Remote console access including login and lock screens. HOST email authentication required. Automatic failure recovery and service loop watchdog enabled.')
 $extract = Join-Path $dataDir 'bundle'
 Protect-Directory $extract
 New-ItemProperty -LiteralPath "HKLM:\SYSTEM\CurrentControlSet\Services\$serviceName" -Name Environment -PropertyType MultiString -Value @("DOTNET_BUNDLE_EXTRACT_BASE_DIR=$extract") -Force | Out-Null

@@ -4,52 +4,58 @@ using System.Runtime.InteropServices;
 namespace PCRemoteControl;
 
 sealed record CapturedFrame(byte[] Data, int Width, int Height, bool NearlyBlack, string CursorShape = "arrow");
-sealed record RawVideoFrame(byte[] Data, int Width, int Height);
 
 static class FrameCodec
 {
     // GDI screen copies do not define alpha. Keep the entire capture/resize path opaque.
     public static Bitmap CreateSurface(int width, int height) => new(width, height, PixelFormat.Format24bppRgb);
 
-    public static RawVideoFrame ToVideoFrame(Bitmap original)
+    // Base64 plus JSON metadata must fit both the 8 MiB Relay and worker IPC limits.
+    public const int MaxJpegBytes = 5 * 1024 * 1024;
+    public static CapturedFrame Encode(Bitmap original, string cursorShape = "arrow", int maxBytes = MaxJpegBytes)
     {
-        double scale = Math.Min(1, 1600.0 / original.Width);
-        using var resized = CreateSurface(
-            Math.Max(1, (int)(original.Width * scale)), Math.Max(1, (int)(original.Height * scale)));
-        using (var graphics = Graphics.FromImage(resized))
-            graphics.DrawImage(original, new Rectangle(0, 0, resized.Width, resized.Height));
-
-        var rect = new Rectangle(0, 0, resized.Width, resized.Height);
-        var data = resized.LockBits(rect, ImageLockMode.ReadOnly, PixelFormat.Format24bppRgb);
-        try
-        {
-            int rowBytes = checked(resized.Width * 3);
-            var pixels = new byte[checked(rowBytes * resized.Height)];
-            for (int row = 0; row < resized.Height; row++)
-                Marshal.Copy(IntPtr.Add(data.Scan0, row * data.Stride), pixels, row * rowBytes, rowBytes);
-            return new RawVideoFrame(pixels, resized.Width, resized.Height);
-        }
-        finally { resized.UnlockBits(data); }
-    }
-
-    public static CapturedFrame Encode(Bitmap original, string cursorShape = "arrow")
-    {
-        double scale = Math.Min(1, 1600.0 / original.Width);
-        using var resized = CreateSurface(Math.Max(1, (int)(original.Width * scale)), Math.Max(1, (int)(original.Height * scale)));
-        using (var g = Graphics.FromImage(resized))
-            g.DrawImage(original, new Rectangle(0, 0, resized.Width, resized.Height));
+        if (maxBytes < 1024 || maxBytes > MaxJpegBytes) throw new ArgumentOutOfRangeException(nameof(maxBytes));
+        if ((long)original.Width * original.Height > 40_000_000) throw new IOException("화면 해상도 제한 초과");
         bool black = true;
         for (int y = 0; y < 12 && black; y++)
             for (int x = 0; x < 12 && black; x++)
             {
-                Color color = resized.GetPixel(x * (resized.Width - 1) / 11, y * (resized.Height - 1) / 11);
+                Color color = original.GetPixel(x * (original.Width - 1) / 11, y * (original.Height - 1) / 11);
                 black = color.R < 4 && color.G < 4 && color.B < 4;
             }
-        using var buffer = new MemoryStream();
-        using var parameters = new EncoderParameters(1);
-        parameters.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, 65L);
-        resized.Save(buffer, ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid), parameters);
-        return new CapturedFrame(buffer.ToArray(), resized.Width, resized.Height, black, cursorShape);
+        var codec = ImageCodecInfo.GetImageEncoders().First(c => c.FormatID == ImageFormat.Jpeg.Guid);
+        double scale = 1;
+        while (true)
+        {
+            int width = Math.Max(1, (int)(original.Width * scale));
+            int height = Math.Max(1, (int)(original.Height * scale));
+            using var surface = CreateSurface(width, height);
+            using (var graphics = Graphics.FromImage(surface))
+            {
+                if (width == original.Width && height == original.Height)
+                    graphics.DrawImageUnscaled(original, 0, 0);
+                else
+                {
+                    graphics.InterpolationMode = System.Drawing.Drawing2D.InterpolationMode.HighQualityBicubic;
+                    graphics.PixelOffsetMode = System.Drawing.Drawing2D.PixelOffsetMode.HighQuality;
+                    using var attributes = new ImageAttributes();
+                    attributes.SetWrapMode(System.Drawing.Drawing2D.WrapMode.TileFlipXY);
+                    graphics.DrawImage(original, new Rectangle(0, 0, width, height), 0, 0,
+                        original.Width, original.Height, GraphicsUnit.Pixel, attributes);
+                }
+            }
+            foreach (long quality in new long[] { 95, 85, 75 })
+            {
+                using var buffer = new MemoryStream();
+                using var parameters = new EncoderParameters(1);
+                parameters.Param[0] = new EncoderParameter(System.Drawing.Imaging.Encoder.Quality, quality);
+                surface.Save(buffer, codec, parameters);
+                if (buffer.Length <= maxBytes)
+                    return new CapturedFrame(buffer.ToArray(), width, height, black, cursorShape);
+            }
+            if (width == 1 && height == 1) throw new IOException("화면을 전송 크기 제한에 맞출 수 없습니다.");
+            scale *= .75;
+        }
     }
 
     public static Bitmap Decode(byte[] data)

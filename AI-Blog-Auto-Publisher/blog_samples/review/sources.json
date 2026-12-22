@@ -1,0 +1,20 @@
+[
+  {
+    "media": "Android Developers",
+    "title": "기기에서 실행되는 Gemini Nano",
+    "url": "https://developer.android.com/ai/gemini-nano",
+    "date": "기술 문서"
+  },
+  {
+    "media": "Google AI Edge",
+    "title": "LiteRT 성능 최적화 가이드",
+    "url": "https://ai.google.dev/edge/litert/performance/best_practices",
+    "date": "기술 문서"
+  },
+  {
+    "media": "Android Studio",
+    "title": "Power Profiler로 기기 전력 살펴보기",
+    "url": "https://developer.android.com/studio/profile/power-profiler",
+    "date": "기술 문서"
+  }
+]

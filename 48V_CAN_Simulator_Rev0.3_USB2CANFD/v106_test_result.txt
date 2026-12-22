@@ -1,0 +1,5 @@
+Rectifier [(1.002655274999995, 1.9947035136278617, 9.973517568139307), (2.0038677750000033, 1.9975779367516722, 9.987889683758361), (3.0056373859999894, 1.9964670299826333, 9.982335149913165)]
+Battery [(1.0015318110000067, 9.984705318561202, 1.9969410637122407), (2.0023746310000092, 9.991578897473605, 1.998315779494721), (3.00413420000001, 9.982435216448621, 1.9964870432897244)]
+PASS: tab position, start/stop/restart, both directions, zero traffic, bounded history, HB and command ACK with graph active, timeout/recovery
+PASS: Python syntax compilation.
+Scope: Linux/Xvfb with mock SLCAN serial; physical Windows/USB2CANFD, quantitative latency and long-duration aging not tested. No per-frame chart processing; chart shares Tk event loop and has bounded rendering cost.

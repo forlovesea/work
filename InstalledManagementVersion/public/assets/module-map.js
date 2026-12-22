@@ -173,20 +173,13 @@ function renderModuleMap(records, devices) {
         button.setAttribute('aria-pressed', 'false');
         button.setAttribute('aria-controls', 'moduleMapDetails');
         button.setAttribute('aria-label', `${name} 완료율 ${completionRate}%, 총 ${format(group.total)}개, 설치 ${format(group.installed)}개, 보관 ${format(group.stored)}개${group.inProgress ? `, 작업중 ${group.inProgress}건` : ''}. 주소별 상세 보기`);
-        button.title = `설치 완료율: ${completionRate}%${group.inProgress ? ` · 작업중 ${group.inProgress}건` : ''} · 설치장소별 상세 보기`;
-        const heading = document.createElement('span');
-        heading.className = 'module-map-region-heading';
+        button.title = `완료율 ${completionRate}%${group.inProgress ? ` · 작업중 ${group.inProgress}건` : ''} · 설치장소별 상세 보기`;
         const label = document.createElement('span');
         label.className = 'module-map-region-label';
-        label.textContent = name;
-        const completion = document.createElement('span');
-        completion.className = 'module-map-completion-rate';
-        completion.textContent = `${completionRate}%`;
-        completion.setAttribute('aria-label', `설치 완료율 ${completionRate}%`);
-        heading.append(label, completion);
+        label.textContent = `${name} (완료율: ${completionRate}%)`;
         const count = document.createElement('strong');
         count.textContent = `${format(group.total)}개`;
-        button.append(heading, count);
+        button.append(label, count);
         button.addEventListener('click', () => show(name));
         canvas.append(button);
     }

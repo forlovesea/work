@@ -8,6 +8,7 @@ public sealed class AppSettings
     public string PasswordSalt { get; set; } = "";
     public string PasswordHash { get; set; } = "";
     public List<BlockEntry> Domains { get; set; } = [];
+    public int DefaultDomainVersion { get; set; }
     public List<PortEntry> Ports { get; set; } = [];
     public MobileConnectionSettings MobileConnection { get; set; } = new();
     public DateTimeOffset? AllowAllUntil { get; set; }
@@ -20,8 +21,21 @@ public sealed class AppSettings
     public AppSettings ResetKeepingPassword() => new()
     {
         PasswordSalt = PasswordSalt,
-        PasswordHash = PasswordHash
+        PasswordHash = PasswordHash,
+        DefaultDomainVersion = DefaultDomainVersion
     };
+
+    public void ApplyDefaultDomains()
+    {
+        if (DefaultDomainVersion >= 1) return;
+        foreach (var domain in new[] { "youtube.com", "m.youtube.com", "youtu.be", "youtube-nocookie.com" })
+        {
+            // Existing entries retain their schedule, message and enabled/disabled state.
+            if (!Domains.Any(x => x.Domain.TrimEnd('.').Equals(domain, StringComparison.OrdinalIgnoreCase)))
+                Domains.Add(new BlockEntry { Domain = domain });
+        }
+        DefaultDomainVersion = 1;
+    }
 
     public void RecoverTimers(long ticks)
     {
@@ -212,25 +226,121 @@ public sealed class SettingsStore
     private const string MasterHash = "Ic9uZjjT/LWewM0/mf85s469GgIO7ViWeRRMUkwJWIA=";
     public static readonly string DataDirectory = Path.Combine(
         Environment.GetFolderPath(Environment.SpecialFolder.CommonApplicationData), "SafeChild");
-    private readonly string _path = Path.Combine(DataDirectory, "settings.json");
+    private readonly string _path;
     public AppSettings Settings { get; private set; }
+    public string? RecoveryNotice { get; private set; }
 
-    public SettingsStore()
+    public SettingsStore() : this(DataDirectory) { }
+
+    public SettingsStore(string directory, Func<string, bool>? confirmReset = null)
     {
-        Directory.CreateDirectory(DataDirectory);
-        Settings = File.Exists(_path)
-            ? JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(_path)) ?? new()
-            : new();
+        Directory.CreateDirectory(directory);
+        _path = Path.Combine(directory, "settings.json");
+        Settings = Load(confirmReset);
+        Settings.ApplyDefaultDomains();
         Settings.RecoverTimers(Environment.TickCount64);
         Save();
+    }
+
+    private static AppSettings ReadSettings(string path)
+    {
+        // StreamReader detects UTF-8/UTF-16/UTF-32 BOMs. Never strip arbitrary NULs:
+        // doing so could silently change passwords or protection rules.
+        var settings = JsonSerializer.Deserialize<AppSettings>(File.ReadAllText(path))
+            ?? throw new JsonException("설정 내용이 null입니다.");
+        if (settings.Domains is null || settings.Ports is null || settings.MobileConnection is null ||
+            settings.Domains.Any(x => x is null || x.Schedule is null || x.Domain is null) ||
+            settings.Ports.Any(x => x is null || x.Schedule is null))
+            throw new JsonException("설정의 필수 항목이 손상되었습니다.");
+        foreach (var entry in settings.Domains.Cast<ScheduledBlockEntry>().Concat(settings.Ports))
+            if (entry.Schedule.Weekdays is null || entry.Schedule.Weekends is null ||
+                (entry.Schedule.Days is { } days && (days.Length != 7 || days.Any(x => x is null))))
+                throw new JsonException("반복 일정이 손상되었습니다.");
+        try
+        {
+            if (settings.PasswordSalt is null || settings.PasswordHash is null ||
+                (settings.PasswordSalt.Length == 0) != (settings.PasswordHash.Length == 0) ||
+                (settings.PasswordHash.Length > 0 && (Convert.FromBase64String(settings.PasswordSalt).Length != 32 ||
+                    Convert.FromBase64String(settings.PasswordHash).Length != 32)))
+                throw new JsonException("관리자 인증 설정이 손상되었습니다.");
+        }
+        catch (FormatException ex) { throw new JsonException("관리자 인증 설정이 손상되었습니다.", ex); }
+        return settings;
+    }
+
+    private AppSettings Load(Func<string, bool>? confirmReset)
+    {
+        var backup = _path + ".bak";
+        var exists = File.Exists(_path);
+        if (exists)
+        {
+            try { return ReadSettings(_path); }
+            catch (JsonException) { /* Only content errors trigger recovery; not access/IO failures. */ }
+        }
+        else if (!File.Exists(backup)) return new();
+
+        AppSettings? recovered = null;
+        if (File.Exists(backup))
+        {
+            try { recovered = ReadSettings(backup); }
+            catch (JsonException) { }
+        }
+        var archive = _path + ".damaged-" + DateTime.Now.ToString("yyyyMMdd-HHmmss") + "-" + Guid.NewGuid().ToString("N");
+        if (recovered is null)
+        {
+            var message = "설정 파일이 손상되었고 사용할 수 있는 정상 백업이 없습니다.\n\n" +
+                "원본을 보관한 뒤 새 설정으로 시작하시겠습니까? 관리자 비밀번호와 차단 설정을 다시 등록해야 합니다. " +
+                "기존 Windows 차단 규칙은 남아 있을 수 있습니다.\n\n보관 경로: " + archive;
+            if (confirmReset is null || !confirmReset(message))
+                throw new SettingsRecoveryCancelledException();
+        }
+        // Preserve exact bytes before replacing anything. Fail rather than discard data if copying fails.
+        if (exists) File.Copy(_path, archive);
+        if (File.Exists(backup) && recovered is null) File.Copy(backup, archive + ".bak");
+        RecoveryNotice = recovered is null
+            ? "손상된 설정을 보관하고 새 설정으로 시작합니다. 관리자 비밀번호와 보호 규칙을 다시 설정하세요.\n" + archive
+            : "정상 백업에서 설정을 복구했습니다. 마지막 변경 사항은 백업 시점과 다를 수 있으므로 보호 규칙을 확인하세요.\n" +
+                (exists ? "손상 원본: " + archive : "백업: " + backup);
+        WriteSettings(recovered ?? new());
+        return recovered ?? new();
     }
 
     public void Save()
     {
         Settings.CheckpointTimers(Environment.TickCount64);
-        var temp = _path + ".tmp";
-        File.WriteAllText(temp, JsonSerializer.Serialize(Settings, new JsonSerializerOptions { WriteIndented = true }));
-        File.Move(temp, _path, true);
+        WriteSettings(Settings);
+    }
+
+    private void WriteSettings(AppSettings settings)
+    {
+        var bytes = System.Text.Encoding.UTF8.GetBytes(JsonSerializer.Serialize(settings, new JsonSerializerOptions { WriteIndented = true }));
+        var temp = _path + "." + Guid.NewGuid().ToString("N") + ".tmp";
+        var backupTemp = temp + ".bak";
+        try
+        {
+            using (var stream = new FileStream(temp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+            _ = ReadSettings(temp);
+            // Keep the latest validated snapshot, including the first administrator password.
+            // Commit backup first: an interrupted primary replacement can still recover it.
+            using (var stream = new FileStream(backupTemp, FileMode.CreateNew, FileAccess.Write, FileShare.None, 4096, FileOptions.WriteThrough))
+            {
+                stream.Write(bytes);
+                stream.Flush(flushToDisk: true);
+            }
+            if (File.Exists(_path + ".bak")) File.Replace(backupTemp, _path + ".bak", null);
+            else File.Move(backupTemp, _path + ".bak");
+            if (File.Exists(_path)) File.Replace(temp, _path, null);
+            else File.Move(temp, _path);
+        }
+        finally
+        {
+            if (File.Exists(temp)) File.Delete(temp);
+            if (File.Exists(backupTemp)) File.Delete(backupTemp);
+        }
     }
 
     public bool HasPassword => !string.IsNullOrWhiteSpace(Settings.PasswordHash);
@@ -277,4 +387,9 @@ public sealed class SettingsStore
 
     private static byte[] Hash(string password, byte[] salt) =>
         Rfc2898DeriveBytes.Pbkdf2(password, salt, 210_000, HashAlgorithmName.SHA256, 32);
+}
+
+public sealed class SettingsRecoveryCancelledException : Exception
+{
+    public SettingsRecoveryCancelledException() : base("설정 복구를 취소했습니다. 기존 파일은 변경하지 않았습니다.") { }
 }

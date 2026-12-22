@@ -19,7 +19,7 @@ public final class DocxReports {
     static final String W="http://schemas.openxmlformats.org/wordprocessingml/2006/main",R="http://schemas.openxmlformats.org/officeDocument/2006/relationships",A="http://schemas.openxmlformats.org/drawingml/2006/main",WP="http://schemas.openxmlformats.org/drawingml/2006/wordprocessingDrawing",REL="http://schemas.openxmlformats.org/package/2006/relationships";
     public static final String CHARGE_NAME="축전지 충·방전 로그 분석.docx",OUTAGE_NAME="AC 정전시 LFP에서 AC 정전을 유추.docx";
     private final ReportImages images;
-    private Document doc,rels;private Element body;private List<Element> original;private Map<String,byte[]> parts;private int imageId;
+    private Document doc,rels;private Element body;private List<Element> original;private Map<String,byte[]> parts;private int imageId;private boolean pageBreakBeforeNextParagraph;
     public DocxReports(ReportImages images){this.images=images;}
     public void generate(InputStream template,boolean charge,List<Site> sites,File out)throws Exception{
         if(sites.isEmpty()||sites.stream().allMatch(s->s.units.isEmpty()))throw new IOException("보고서에 포함할 축전지 로그가 없습니다.");
@@ -28,11 +28,11 @@ public final class DocxReports {
         for(Element e:original)body.removeChild(e);
         // All original illustrations contain sample measurements and must not survive in output.
         for(Element e:new ArrayList<>(children(rels.getDocumentElement())))if(e.getAttribute("Type").endsWith("/image"))rels.getDocumentElement().removeChild(e);
-        parts.keySet().removeIf(k->k.startsWith("word/media/"));imageId=100;
+        parts.keySet().removeIf(k->k.startsWith("word/media/"));imageId=100;pageBreakBeforeNextParagraph=false;
         boolean first=true;
         for(Site site:sites){
             if(site.units.isEmpty())continue;
-            if(!first)pageBreak(); first=false;
+            if(!first)startNewPage(); first=false;
             List<Result> results=new ArrayList<>();for(Unit unit:site.units)results.add(analyze(unit));
             if(charge)charge(site,results);else outage(site,results);
         }
@@ -47,18 +47,18 @@ public final class DocxReports {
         p(0,"축전지 시스템 "+rr.size()+"식 충·방전");keep(1);
         p(2,"SKT 제출용 | 설치장소: "+site.name+" | 분석 대상: "+range(rr)+" | 작성일: "+today());
         keep(3);for(Result r:rr)p(4,site.name+" "+r.unit.label+": "+summary(r));
-        keep(5);
-        String[] labels={"항목","최대 방전 전류","최대 충전 전류","최저 SOC","최고 SOC","SOC 100% 회복 시각","방전 중 최소 DC 부하","방전 중 최대 DC 부하"};
+        keepWithNext(5);
+        String[] labels={"항목","최대 방전 전류","최대 충전 전류","SOC 최소값","SOC 최대값","SOC 100% 회복 시각","방전 중 DC 부하 최소값","방전 중 DC 부하 최대값"};
         List<String[]> values=new ArrayList<>();
         for(Result r:rr)values.add(new String[]{r.unit.label+" 시스템",dischargeCurrent(r),chargeCurrent(r),socValue(r.minSoc),socValue(r.maxSoc),recoveryTime(r),loadValue(r,r.minLoad),loadValue(r,r.maxLoad)});
         tables(6,labels,values);
         keep(7);p(8,"자료: 설치장소별 등록 원본 ZIP > perfmg_minute.csv (호기별 원본 파일명은 운전 이력에 표시)");
-        for(Result r:rr){p(17,site.name+" "+r.unit.label+" / "+(r.episodes.isEmpty()?"방전 실측 없음":"방전 실측 시점의 DC 부하"));picture(9,images.evidence(r,"load"),5486400);}
         keep(10);
-        p(11,"분석 범위는 "+range(rr)+"이며, 호기별 유효 원본 기록 전체에서 계측 최솟값·최댓값을 산출하였음. 날짜가 다른 기록을 같은 시각으로 합치지 않았음.");
+        p(11,"분석 범위는 "+range(rr)+"이며, 호기별 유효 원본 기록 전체에서 계측 최소값·최대값을 산출하였음. 날짜가 다른 기록을 같은 시각으로 합치지 않았음.");
         p(12,"그래프는 실측 전류·SOC·DC 부하를 표시함. 선은 인접 실측점을 연결하며 10분 초과 기록 공백은 연결하지 않음. 상태 변경 기록은 별도 시각으로 취급함.");
+        for(Result r:rr){p(17,site.name+" "+r.unit.label+" / "+(r.episodes.isEmpty()?"방전 실측 없음":"방전 실측 시점의 DC 부하"));picture(9,images.evidence(r,"load"),5486400);}
         int i=1;for(Result r:rr){
-            pageBreak();p(13,"4-"+(i++)+". "+site.name+" "+r.unit.label+" 시스템 운전 이력");
+            startNewPage();p(13,"4-"+(i++)+". "+site.name+" "+r.unit.label+" 시스템 운전 이력");
             p(14,"분석 범위: "+r.range()+". "+currentSummary(r));
             p(15,socSummary(r)+". 방전 후 SOC 100% 회복: "+recoveryTime(r)+". "+loadSummary(r));
             picture(16,images.chart(r),5486400);keep(17);p(18,r.unit.minuteName+" > perfmg_minute.csv");keep(19);
@@ -103,25 +103,65 @@ public final class DocxReports {
             for(int r=0;r<rows.size();r++){
                 List<Element> cells=direct(rows.get(r),"tc");text(cells.get(0),labels[r]);
                 for(int c=1;c<=cols;c++)text(cells.get(c),start+c-1<values.size()?values.get(start+c-1)[r]:"");
-                for(Element cell:direct(rows.get(r),"tc")){NodeList widths=cell.getElementsByTagNameNS(W,"tcW");if(widths.getLength()>0)((Element)widths.item(0)).setAttributeNS(W,"w:w",Integer.toString((template==6?8640:10080)/(cols+1)));}
+                for(Element cell:cells){
+                    NodeList widths=cell.getElementsByTagNameNS(W,"tcW");if(widths.getLength()>0)((Element)widths.item(0)).setAttributeNS(W,"w:w",Integer.toString((template==6?8640:10080)/(cols+1)));
+                    if(r>0)shadeCell(cell,"F2F2F2");
+                    setCellBorders(cell);
+                }
                 Element pr=firstOrCreate(rows.get(r),"trPr");pr.appendChild(doc.createElementNS(W,"w:cantSplit"));
                 if(r==0)pr.appendChild(doc.createElementNS(W,"w:tblHeader"));
             }
             List<Element> grids=direct(tbl,"tblGrid");if(!grids.isEmpty()){Element grid=grids.get(0);while(grid.hasChildNodes())grid.removeChild(grid.getFirstChild());for(int c=0;c<=cols;c++){Element g=doc.createElementNS(W,"w:gridCol");g.setAttributeNS(W,"w:w",Integer.toString((template==6?8640:10080)/(cols+1)));grid.appendChild(g);}}
+            setTableBorders(tbl);
             body.appendChild(tbl);
+            if(start+2<values.size()){
+                Element spacer=doc.createElementNS(W,"w:p");Element properties=doc.createElementNS(W,"w:pPr");Element spacing=doc.createElementNS(W,"w:spacing");
+                spacing.setAttributeNS(W,"w:before","0");spacing.setAttributeNS(W,"w:after","0");spacing.setAttributeNS(W,"w:line","1");spacing.setAttributeNS(W,"w:lineRule","exact");
+                properties.appendChild(spacing);spacer.appendChild(properties);body.appendChild(spacer);
+            }
+        }
+    }
+    private void setTableBorders(Element table){
+        Element properties=firstOrCreate(table,"tblPr");List<Element> existing=direct(properties,"tblBorders");Element borders;
+        if(existing.isEmpty()){
+            borders=doc.createElementNS(W,"w:tblBorders");Node reference=null;
+            for(Element property:children(properties)){
+                String name=property.getLocalName();
+                if(name.equals("shd")||name.equals("tblLayout")||name.equals("tblCellMar")||name.equals("tblLook")||name.equals("tblCaption")||name.equals("tblDescription")||name.equals("tblPrChange")){reference=property;break;}
+            }
+            if(reference==null)properties.appendChild(borders);else properties.insertBefore(borders,reference);
+        }else borders=existing.get(0);
+        while(borders.hasChildNodes())borders.removeChild(borders.getFirstChild());
+        for(String edge:new String[]{"top","left","bottom","right","insideH","insideV"}){
+            Element border=doc.createElementNS(W,"w:"+edge);border.setAttributeNS(W,"w:val","single");border.setAttributeNS(W,"w:sz","4");border.setAttributeNS(W,"w:space","0");border.setAttributeNS(W,"w:color","auto");borders.appendChild(border);
+        }
+    }
+    private void setCellBorders(Element cell){
+        Element properties=firstOrCreate(cell,"tcPr");List<Element> existing=direct(properties,"tcBorders");Element borders;
+        if(existing.isEmpty()){
+            borders=doc.createElementNS(W,"w:tcBorders");Node reference=null;
+            for(Element property:children(properties)){
+                String name=property.getLocalName();
+                if(name.equals("noWrap")||name.equals("tcMar")||name.equals("textDirection")||name.equals("tcFitText")||name.equals("vAlign")||name.equals("hideMark")||name.equals("headers")||name.equals("cellIns")||name.equals("cellDel")||name.equals("cellMerge")||name.equals("tcPrChange")){reference=property;break;}
+            }
+            if(reference==null)properties.appendChild(borders);else properties.insertBefore(borders,reference);
+        }else borders=existing.get(0);
+        while(borders.hasChildNodes())borders.removeChild(borders.getFirstChild());
+        for(String edge:new String[]{"top","left","bottom","right"}){
+            Element border=doc.createElementNS(W,"w:"+edge);border.setAttributeNS(W,"w:val","single");border.setAttributeNS(W,"w:sz","4");border.setAttributeNS(W,"w:space","0");border.setAttributeNS(W,"w:color","auto");borders.appendChild(border);
         }
     }
     private String dischargeCurrent(Result r){return Double.isNaN(r.minCurrent)?"유효 전류 기록 없음":r.minCurrent<0?number(r.minCurrent,1)+" A":"음(-)의 방전 전류 없음";}
     private String chargeCurrent(Result r){return Double.isNaN(r.maxCurrent)?"유효 전류 기록 없음":r.maxCurrent>0?"+"+number(r.maxCurrent,1)+" A":"양(+)의 충전 전류 없음";}
     private String currentSummary(Result r){
         if(Double.isNaN(r.minCurrent))return "유효 전류 기록이 없어 방전·충전 전류를 산출하지 못했음.";
-        if(r.episodes.isEmpty())return "음(-)의 방전 전류는 관측되지 않았으며, "+(r.maxCurrent>0?"양(+)의 전류는 최고 "+number(r.maxCurrent,1)+" A로 기록되었음.":"양(+)의 충전 전류도 관측되지 않았음.");
-        return "방전 전류 최저 "+dischargeCurrent(r)+", 충전 전류 최고 "+chargeCurrent(r)+"로 기록되었음.";
+        if(r.episodes.isEmpty())return "음(-)의 방전 전류는 관측되지 않았으며, "+(r.maxCurrent>0?"양(+)의 전류 최대값은 "+number(r.maxCurrent,1)+" A로 기록되었음.":"양(+)의 충전 전류도 관측되지 않았음.");
+        return "방전 전류 최소값 "+dischargeCurrent(r)+", 충전 전류 최대값 "+chargeCurrent(r)+"로 기록되었음.";
     }
     private String socValue(double value){return Double.isNaN(value)?"유효 기록 없음":number(value,0)+"%";}
     private String socSummary(Result r){
         if(Double.isNaN(r.minSoc)||Double.isNaN(r.maxSoc))return "유효 SOC 기록 없음";
-        return "SOC 최저 "+number(r.minSoc,0)+"% ("+time(r.minSocAt)+"), 최고 "+number(r.maxSoc,0)+"%";
+        return "SOC 최소값 "+number(r.minSoc,0)+"% ("+time(r.minSocAt)+"), 최대값 "+number(r.maxSoc,0)+"%";
     }
     private String recoveryTime(Result r){return r.episodes.isEmpty()?"해당 없음(방전 구간 없음)":r.firstRecovery==null?"관측되지 않음":time(r.firstRecovery);}
     private String loadValue(Result r,double value){return r.episodes.isEmpty()?"방전 구간 없음":Double.isNaN(value)?"실측 없음":number(value,0)+" W";}
@@ -131,8 +171,45 @@ public final class DocxReports {
         return "방전 시점에 직접 기록된 DC 부하는 "+number(r.minLoad,0)+" ~ "+number(r.maxLoad,0)+" W임.";
     }
     private String eventTime(Result r,LocalDateTime time){return r.episodes.isEmpty()?"해당 없음(방전 미확인)":LogAnalyzer.time(time);}
-    private void keep(int index){body.appendChild(doc.importNode(original.get(index),true));}
-    private void p(int index,String s){Element e=(Element)doc.importNode(original.get(index),true);text(e,s);body.appendChild(e);}
+    private void keep(int index){Element e=(Element)doc.importNode(original.get(index),true);applyPageBreakBefore(e);body.appendChild(e);}
+    private void keepWithNext(int index){Element e=(Element)doc.importNode(original.get(index),true);NodeList paragraphs=e.getElementsByTagNameNS(W,"p");for(int i=0;i<paragraphs.getLength();i++)setKeepNext((Element)paragraphs.item(i),true);applyPageBreakBefore(e);body.appendChild(e);}
+    private void p(int index,String s){Element e=(Element)doc.importNode(original.get(index),true);text(e,s);applyPageBreakBefore(e);body.appendChild(e);}
+    private void addPageBreakBefore(Element paragraph){
+        Element properties=firstOrCreate(paragraph,"pPr");
+        if(properties.getElementsByTagNameNS(W,"pageBreakBefore").getLength()>0)return;
+        Element marker=doc.createElementNS(W,"w:pageBreakBefore");Node reference=null;
+        for(Element property:children(properties)){
+            String name=property.getLocalName();
+            if(!name.equals("pStyle")&&!name.equals("keepNext")&&!name.equals("keepLines")){reference=property;break;}
+        }
+        if(reference==null)properties.appendChild(marker);else properties.insertBefore(marker,reference);
+    }
+    private void setKeepNext(Element paragraph,boolean value){
+        Element properties=firstOrCreate(paragraph,"pPr");List<Element> existing=direct(properties,"keepNext");Element marker;
+        if(existing.isEmpty()){
+            marker=doc.createElementNS(W,"w:keepNext");Node reference=null;
+            for(Element property:children(properties))if(!property.getLocalName().equals("pStyle")){reference=property;break;}
+            if(reference==null)properties.appendChild(marker);else properties.insertBefore(marker,reference);
+        }else marker=existing.get(0);
+        marker.setAttributeNS(W,"w:val",value?"1":"0");
+    }
+    private void shadeCell(Element cell,String fill){
+        Element properties=firstOrCreate(cell,"tcPr");List<Element> existing=direct(properties,"shd");Element shading;
+        if(existing.isEmpty()){
+            shading=doc.createElementNS(W,"w:shd");Node reference=null;
+            for(Element property:children(properties)){
+                String name=property.getLocalName();
+                if(!name.equals("cnfStyle")&&!name.equals("tcW")&&!name.equals("gridSpan")&&!name.equals("hMerge")&&!name.equals("vMerge")&&!name.equals("tcBorders")){reference=property;break;}
+            }
+            if(reference==null)properties.appendChild(shading);else properties.insertBefore(shading,reference);
+        }else shading=existing.get(0);
+        shading.setAttributeNS(W,"w:val","clear");shading.setAttributeNS(W,"w:color","auto");shading.setAttributeNS(W,"w:fill",fill);
+    }
+    private void applyPageBreakBefore(Element paragraph){
+        if(!pageBreakBeforeNextParagraph)return;
+        addPageBreakBefore(paragraph);
+        pageBreakBeforeNextParagraph=false;
+    }
     private void text(Element e,String s){
         // Preserve paragraph and first-run formatting, including Korean font and exact spacing.
         NodeList paragraphs=e.getElementsByTagNameNS(W,"p");Element p=e.getLocalName().equals("p")?e:paragraphs.getLength()>0?(Element)paragraphs.item(0):null;
@@ -143,7 +220,7 @@ public final class DocxReports {
         Element t=doc.createElementNS(W,"w:t");t.setAttributeNS("http://www.w3.org/XML/1998/namespace","xml:space","preserve");t.setTextContent(s);run.appendChild(t);p.appendChild(run);
         if(e!=p){for(int i=paragraphs.getLength()-1;i>=1;i--){Node extra=paragraphs.item(i);extra.getParentNode().removeChild(extra);}}
     }
-    private void pageBreak(){Element p=doc.createElementNS(W,"w:p"),r=doc.createElementNS(W,"w:r"),br=doc.createElementNS(W,"w:br");br.setAttributeNS(W,"w:type","page");r.appendChild(br);p.appendChild(r);body.appendChild(p);}
+    private void startNewPage(){pageBreakBeforeNextParagraph=true;}
     private void picture(int template,byte[] png,long width)throws Exception{
         int id=++imageId;String rid="rIdGenerated"+id,name="generated"+id+".png";
         parts.put("word/media/"+name,png);Element rel=rels.createElementNS(REL,"Relationship");rel.setAttribute("Id",rid);rel.setAttribute("Type",R+"/image");rel.setAttribute("Target","media/"+name);rels.getDocumentElement().appendChild(rel);

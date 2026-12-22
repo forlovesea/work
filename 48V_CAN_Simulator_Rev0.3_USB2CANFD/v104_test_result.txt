@@ -1,0 +1,4 @@
+Python compileall: PASS
+Linux subprocess lock: both roles reject duplicate, allow other role, release on normal exit and forced termination: PASS
+Tk StateCards category colors and status colors (both roles, Xvfb): PASS
+Windows named mutex / duplicate popup / physical CAN: not tested

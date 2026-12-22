@@ -1,0 +1,8 @@
+normal OK
+command OK
+HBR loss OK
+recovery OK
+echo OK
+HB loss OK
+version OK
+off OK

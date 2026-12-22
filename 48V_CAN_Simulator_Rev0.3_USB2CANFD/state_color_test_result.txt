@@ -1,0 +1,1 @@
+PASS: Python compileall; Tk StateCards category backgrounds across all five tones, equal column widths, legacy battery behavior. Windows hardware not tested.

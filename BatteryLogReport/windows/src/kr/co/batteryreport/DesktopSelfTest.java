@@ -29,6 +29,11 @@ public final class DesktopSelfTest {
             File bad=new File(session,"bad.zip");Files.write(bad.toPath(),"not a ZIP".getBytes(StandardCharsets.UTF_8));DesktopModel.ImportResult rejected=restored.importFiles(extra,0,new File[]{bad});check(rejected.accepted==0&&rejected.errors.size()==1,"invalid ZIP rejected");check(restored.fileCount()==10,"failed import does not change inputs");
             restored.clearUnit(extra,2);check(restored.unitCount()==4,"delete affects unit count");check(new File(one,DocxReports.CHARGE_NAME).isFile(),"delete retains generated reports");
             boolean duplicateName=false;try{restored.addSite("용인외사");}catch(IOException e){duplicateName=true;}check(duplicateName,"duplicate site rejected");
+            restored.clearAllUnits();check(restored.fileCount()==0&&restored.unitCount()==0,"clear all sites' logs");
+            check(restored.sites.size()==2&&restored.sites.get(0).units.size()==2&&extra.units.size()==3,"clear all retains sites and units");
+            DesktopModel cleared=new DesktopModel(session);cleared.load();check(cleared.fileCount()==0&&cleared.changed,"clear all persists after restart");
+            check(multi.equals(cleared.lastOutput)&&new File(multi,DocxReports.CHARGE_NAME).isFile()&&minute.isFile()&&uncertain.isFile(),"clear all retains reports and source files");
+            check(DesktopApp.windowTitle().matches("축전지 로그 보고서 \\( v1\\.0\\.5 \\d{4}\\.\\d{2}\\.\\d{2} \\d{2}:\\d{2}:\\d{2} \\)"),"packaged compile timestamp in title");
             // Empty/unknown values must never become claims of outage or recovery.
             LogAnalyzer.Unit empty=new LogAnalyzer.Unit("미제공");LogAnalyzer.Result emptyResult=LogAnalyzer.analyze(empty);check(!emptyResult.corroborated&&emptyResult.firstRecovery==null&&emptyResult.episodes.isEmpty(),"missing data stays unknown");
             String info="PASS "+checks+" Windows package checks\nJava: "+System.getProperty("java.runtime.version")+"\nArchitecture: "+System.getProperty("os.arch")+"\nOS tested: "+System.getProperty("os.name")+" "+System.getProperty("os.version")+"\nSingle-pair reports: "+one.getAbsolutePath()+"\nMulti-site reports: "+multi.getAbsolutePath()+"\n";

@@ -1,9 +1,10 @@
-﻿using System.Text.Json;
+using System.Text.Json;
 
 namespace PCRemoteControl;
 
 sealed class TargetService
 {
+    readonly ServiceWatchdog watchdog = new();
     FileTransferServer? files;
     string? fileSession;
     void ResetFiles() { files?.Dispose(); files = null; fileSession = null; }
@@ -45,6 +46,9 @@ sealed class TargetService
     }
     public async Task Run(CancellationToken token)
     {
+        using var monitor = watchdog;
+        monitor.Start(token);
+        DiagnosticLog.Write("service", $"TARGET started pid={Environment.ProcessId}; watchdog enabled");
         var config = ServiceConfig.Load();
         attempts = negotiatedAttempts = config.ReconnectAttempts;
         using var broker = new WorkerBroker();
@@ -55,10 +59,12 @@ sealed class TargetService
         {
             while (!token.IsCancellationRequested)
             {
+                watchdog.Pulse();
                 if (recovery.Active)
                 {
                     while (recovery.Active && !recovery.TryAttempt(Environment.TickCount64))
                     {
+                        watchdog.Pulse();
                         if (recovery.Exhausted(Environment.TickCount64)) { await FinishSession(); break; }
                         await HoldSession(token);
                         await Task.Delay(100, token);
@@ -70,7 +76,8 @@ sealed class TargetService
                     using var connection = new Connection();
                     await connection.Open(config.Server, config.Port,
                         new { type = "hello", role = "target", id = config.Id, name = config.Name, media = "relay-jpeg", file_transfer = FileProtocol.Version, device_key = key,
-                            reconnect_attempts = config.ReconnectAttempts }, _ => null, token, deviceAuthentication: true);
+                            reconnect_attempts = config.ReconnectAttempts }, _ => null, token, deviceAuthentication: true,
+                        connectAddress: config.ConnectAddress);
                     DiagnosticLog.Write("service", "TARGET authenticated; awaiting HOST");
                     await Connected(connection, config, token);
                 }
@@ -79,12 +86,14 @@ sealed class TargetService
                 {
                     DiagnosticLog.Write("certificate", ex.Message);
                     await FinishSession();
+                    watchdog.Suspend(); // Requires administrator intervention.
                     await Task.Delay(Timeout.Infinite, token);
                 }
                 catch (LoginException ex)
                 {
                     DiagnosticLog.Write("authentication", ex.Message);
                     await FinishSession();
+                    watchdog.Suspend(); // Requires administrator intervention.
                     await Task.Delay(Timeout.Infinite, token);
                 }
                 catch (Exception ex)
@@ -107,6 +116,7 @@ sealed class TargetService
         {
             while (!token.IsCancellationRequested)
             {
+                watchdog.Pulse();
                 long now = Environment.TickCount64;
                 if (recovery.Exhausted(now))
                 {
@@ -154,6 +164,7 @@ sealed class TargetService
                             // Keep both alive while final file verification is pending.
                             while (!operation.IsCompleted)
                             {
+                                watchdog.Pulse();
                                 await Task.WhenAny(operation, Task.Delay(1000, token));
                                 token.ThrowIfCancellationRequested();
                                 if (Environment.TickCount64 >= pingAt)

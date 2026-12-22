@@ -43,7 +43,8 @@ static class ServiceHost
             work(Stop.Token).GetAwaiter().GetResult();
         }
         catch (OperationCanceledException) when (Stop.IsCancellationRequested) { }
-        catch (Exception ex) { error = 1066; DiagnosticLog.Write("service", ex.GetType().Name + ": " + ex.Message); }
-        finally { SetState(1, error); }
+        catch (Exception ex) when (!Stop.IsCancellationRequested) { error = 1064; DiagnosticLog.Write("service", ex.GetType().Name + ": " + ex.Message); }
+        catch (Exception ex) { DiagnosticLog.Write("stop", ex.Message); }
+        finally { SetState(1, Stop.IsCancellationRequested ? 0 : error); }
     }
 }

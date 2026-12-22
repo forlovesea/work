@@ -88,14 +88,77 @@ public class Regression {
         Document fiveDocument=DocxReports.parse(DocxReports.readZip(new FileInputStream(fiveReport)).get("word/document.xml"));
         NodeList resultTables=fiveDocument.getElementsByTagNameNS(DocxReports.W,"tbl");
         check(resultTables.getLength()==3,"five systems are laid out in two-system table groups");
+        Element fiveBody=(Element)fiveDocument.getElementsByTagNameNS(DocxReports.W,"body").item(0);
+        int tableSeparators=0;boolean previousWasTable=false;
+        for(Element child:DocxReports.children(fiveBody)){
+            if(child.getLocalName().equals("tbl")){
+                check(!previousWasTable,"system groups are separate Word tables");
+                previousWasTable=true;
+            }else{
+                if(previousWasTable&&child.getLocalName().equals("p")&&child.getTextContent().trim().isEmpty()){
+                    tableSeparators++;
+                    List<Element> paragraphProperties=DocxReports.direct(child,"pPr");
+                    List<Element> spacing=paragraphProperties.isEmpty()?Collections.emptyList():DocxReports.direct(paragraphProperties.get(0),"spacing");
+                    check(spacing.size()==1&&spacing.get(0).getAttributeNS(DocxReports.W,"before").equals("0")&&spacing.get(0).getAttributeNS(DocxReports.W,"after").equals("0")&&spacing.get(0).getAttributeNS(DocxReports.W,"line").equals("1")&&spacing.get(0).getAttributeNS(DocxReports.W,"lineRule").equals("exact"),"table separator has minimal spacing");
+                }
+                previousWasTable=false;
+            }
+        }
+        check(tableSeparators>=2,"each adjacent system table has a paragraph separator to prevent Word from merging groups");
+        String[][] expectedSystems={{"2호 시스템","3호 시스템"},{"4호 시스템","5호 시스템"},{"6호 시스템",""}};
+        for(int ti=0;ti<resultTables.getLength();ti++){
+            List<Element> rows=DocxReports.direct((Element)resultTables.item(ti),"tr");
+            List<Element> tableProperties=DocxReports.direct((Element)resultTables.item(ti),"tblPr");
+            List<Element> tableBorders=tableProperties.isEmpty()?Collections.emptyList():DocxReports.direct(tableProperties.get(0),"tblBorders");
+            String[] borderEdges={"top","left","bottom","right","insideH","insideV"};
+            check(tableBorders.size()==1,"result table has explicit border definitions");
+            for(String edge:borderEdges){
+                List<Element> border=DocxReports.direct(tableBorders.get(0),edge);
+                check(border.size()==1&&border.get(0).getAttributeNS(DocxReports.W,"val").equals("single")&&border.get(0).getAttributeNS(DocxReports.W,"sz").equals("4"),"result table "+edge+" border spans all cells");
+            }
+            List<Element> headerCells=DocxReports.direct(rows.get(0),"tc");
+            check(headerCells.get(1).getTextContent().equals(expectedSystems[ti][0])&&headerCells.get(2).getTextContent().equals(expectedSystems[ti][1]),"result table system headers match their grouped units");
+            for(int ri=0;ri<rows.size();ri++){
+                List<Element> cells=DocxReports.direct(rows.get(ri),"tc");
+                for(int ci=0;ci<cells.size();ci++){
+                    Element cell=cells.get(ci);
+                    List<Element> cellProperties=DocxReports.direct(cell,"tcPr");
+                    List<Element> shading=cellProperties.isEmpty()?Collections.emptyList():DocxReports.direct(cellProperties.get(0),"shd");
+                    if(ri==0)check(shading.isEmpty()||!shading.get(0).getAttributeNS(DocxReports.W,"fill").equals("F2F2F2"),"table header is not shaded as an item row");
+                    else check(!shading.isEmpty()&&shading.get(0).getAttributeNS(DocxReports.W,"fill").equals("F2F2F2"),"item rows use light gray shading");
+                }
+            }
+            if(ti>0){
+                List<Element> firstCell=DocxReports.direct(rows.get(0),"tc");
+                NodeList paragraphs=firstCell.get(0).getElementsByTagNameNS(DocxReports.W,"p");
+                List<Element> paragraphProperties=DocxReports.direct((Element)paragraphs.item(0),"pPr");
+                check(paragraphProperties.isEmpty()||DocxReports.direct(paragraphProperties.get(0),"pageBreakBefore").isEmpty(),"later system groups flow into available page space");
+            }
+        }
         Element lastTable=(Element)resultTables.item(2);List<Element> lastRows=DocxReports.direct(lastTable,"tr");
         check(lastRows.size()==8,"last system result table keeps the expected rows");
-        for(Element row:lastRows)check(DocxReports.direct(row,"tc").size()==3,"single-system group retains both system columns");
+        for(Element row:lastRows){
+            List<Element> cells=DocxReports.direct(row,"tc");
+            check(cells.size()==3,"single-system group retains both system columns");
+            for(Element cell:cells){
+                List<Element> cellProperties=DocxReports.direct(cell,"tcPr");
+                List<Element> cellBorders=cellProperties.isEmpty()?Collections.emptyList():DocxReports.direct(cellProperties.get(0),"tcBorders");
+                boolean complete=cellBorders.size()==1;
+                for(String edge:new String[]{"top","left","bottom","right"}){
+                    List<Element> border=cellBorders.isEmpty()?Collections.emptyList():DocxReports.direct(cellBorders.get(0),edge);
+                    complete&=border.size()==1&&border.get(0).getAttributeNS(DocxReports.W,"val").equals("single")&&border.get(0).getAttributeNS(DocxReports.W,"sz").equals("4");
+                }
+                check(complete,"sixth-system table cell has complete four-sided borders");
+            }
+        }
         List<Element> firstRowCells=DocxReports.direct(lastRows.get(0),"tc");
         check(firstRowCells.get(1).getTextContent().equals("6호 시스템")&&firstRowCells.get(2).getTextContent().isEmpty(),"sixth system is not merged and unused column stays blank");
         check(fiveDocument.getElementsByTagNameNS(DocxReports.W,"cantSplit").getLength()==24,"result table rows do not split across pages");
+        check(fiveDocument.getElementsByTagNameNS(DocxReports.W,"br").getLength()==0,"report does not add standalone page-break paragraphs");
+        check(fiveDocument.getElementsByTagNameNS(DocxReports.W,"pageBreakBefore").getLength()==5,"only system history sections force a new page");
         String fiveText=fiveDocument.getDocumentElement().getTextContent();
         check(fiveText.contains("방전 구간이 없어")&&!fiveText.contains("확인 불가 W")&&!fiveText.contains("재충전 전류 0회"),"idle report uses contextual wording instead of unavailable values");
+        check(fiveText.indexOf("3. 일자 및 데이터 해석")<fiveText.indexOf("다섯 호기 2호 / 방전 실측 없음"),"data interpretation is placed before evidence charts");
         Files.write(new File(root,"qa/test-results.txt").toPath(),("PASS "+checks+" checks\n"+"Sample: -102.3 A / +106.0 A / SOC 90~100% / 4730~5020 W / recovery 2026-09-29 10:05:00\n").getBytes(StandardCharsets.UTF_8));
         System.out.println("PASS "+checks+" checks; reports: "+qa.getAbsolutePath());
     }

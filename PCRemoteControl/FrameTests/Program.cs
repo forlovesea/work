@@ -1,4 +1,4 @@
-﻿using System.Drawing.Imaging;
+using System.Drawing.Imaging;
 using System.Runtime.InteropServices;
 using System.Text.Json;
 using System.Reflection;
@@ -79,29 +79,8 @@ static class Program
     }
     static void TestSessionLifecycle()
     {
-        int locks = 0;
-        using var target = new MainForm(true, lockTarget: () => locks++);
         const BindingFlags flags = BindingFlags.NonPublic | BindingFlags.Instance;
-        typeof(MainForm).GetField("targetMode", flags)!.SetValue(target, true);
-        ((NumericUpDown)typeof(MainForm).GetField("reconnectAttempts", flags)!.GetValue(target)!).Value = 3;
-        var recovery = (SessionReconnect)typeof(MainForm).GetField("recovery", flags)!.GetValue(target)!;
-        void Receive(string type, string reason = "requested", int reconnect_attempts = 3)
-        {
-            using var message = JsonDocument.Parse(JsonSerializer.Serialize(new { type, reason, reconnect_attempts, media = "relay-jpeg" }));
-            ((Task)typeof(MainForm).GetMethod("HandleMessage", flags)!.Invoke(target, new object[] { message.RootElement })!).GetAwaiter().GetResult();
-        }
-        Receive("paired");
-        Receive("ended", "connection_lost");
-        Check(recovery.Active && locks == 0, "network loss waits for recovery without locking TARGET");
-        Receive("paired");
-        Check(!recovery.Active && locks == 0, "recovered pairing resets budget without locking");
-        Receive("ended"); Receive("ended");
-        Check(!recovery.Active && locks == 1, "explicit disconnect locks exactly once");
-        Receive("paired", reconnect_attempts: 0);
-        Receive("ended", "connection_lost");
-        ((Task)typeof(MainForm).GetMethod("RecoverSession", flags)!.Invoke(target, null)!).GetAwaiter().GetResult();
-        Check(!recovery.Active && locks == 2, "disabled retries finalize and lock on loss");
-        using var host = new MainForm(false);
+        using var host = new MainForm();
         typeof(MainForm).GetField("remoteCancelled", flags)!.SetValue(host, true);
         using var late = JsonDocument.Parse("""{"type":"paired","media":"relay-jpeg"}""");
         ((Task)typeof(MainForm).GetMethod("HandleMessage", flags)!.Invoke(host, new object[] { late.RootElement })!).GetAwaiter().GetResult();
@@ -161,28 +140,45 @@ static class Program
 
         using var opaque = FrameCodec.CreateSurface(3200, 1800);
         Copy(opaque);
-        var rawFrame = FrameCodec.ToVideoFrame(opaque);
-        int rawOffset = (450 * rawFrame.Width + 800) * 3;
-        Check(rawFrame.Width == 1600 && rawFrame.Height == 900 &&
-            rawFrame.Data[rawOffset] == 35 && rawFrame.Data[rawOffset + 1] == 90 && rawFrame.Data[rawOffset + 2] == 230,
-            "WebRTC raw BGR frames scale correctly without JPEG encoding");
-        var defaultIce = WebRtcSession.ParseIceServers(null);
-        Check(defaultIce.Count == 1 && defaultIce[0].urls == "stun:stun.cloudflare.com:3478",
-            "WebRTC has a default STUN server");
-        var configuredIce = WebRtcSession.ParseIceServers(
-            """[{"urls":"turn:turn.example.com:3478","username":"user","credential":"secret"}]""");
-        Check(configuredIce.Count == 1 && configuredIce[0].urls == "turn:turn.example.com:3478" &&
-            configuredIce[0].username == "user", "WebRTC accepts configured TURN credentials");
-        bool badIceRejected = false;
-        try { WebRtcSession.ParseIceServers("""[{"urls":"https://invalid.example.com"}]"""); }
-        catch (IOException) { badIceRejected = true; }
-        Check(badIceRejected, "invalid ICE server configuration is rejected");
         var frame = FrameCodec.Encode(opaque);
         using var decoded = FrameCodec.Decode(frame.Data);
         Color actual = decoded.GetPixel(800, 450);
         Check(actual.R > 190 && actual.G > 50 && actual.B < 80, "GDI RGB survives JPEG resize with undefined source alpha");
-        Check(decoded.Width == 1600 && decoded.Height == 900, "4K-class frame scales to 1600 with aspect ratio");
+        Check(decoded.Width == 3200 && decoded.Height == 1800, "Relay JPEG retains native resolution");
         Check(!frame.NearlyBlack, "colored frame is not reported as black");
+        using (var fineLines = FrameCodec.CreateSurface(1920, 1080))
+        {
+            using (var graphics = Graphics.FromImage(fineLines))
+            {
+                graphics.Clear(Color.White);
+                for (int x = 0; x < fineLines.Width; x += 2) graphics.FillRectangle(Brushes.Black, x, 0, 1, fineLines.Height);
+            }
+            var detailFrame = FrameCodec.Encode(fineLines);
+            using var detail = FrameCodec.Decode(detailFrame.Data);
+            Check(detail.Size == fineLines.Size && detail.GetPixel(100, 100).R < 20 && detail.GetPixel(101, 100).R > 235,
+                "one-pixel desktop details retain contrast without downscaling");
+        }
+        using (var largeDesktop = FrameCodec.CreateSurface(3840, 2160))
+        {
+            using (var graphics = Graphics.FromImage(largeDesktop)) graphics.Clear(Color.White);
+            var fullFrame = FrameCodec.Encode(largeDesktop);
+            Check(fullFrame.Width == 3840 && fullFrame.Height == 2160 && fullFrame.Data.Length <= FrameCodec.MaxJpegBytes,
+                "4K desktop retains native dimensions within the transport budget");
+        }
+        using (var noise = FrameCodec.CreateSurface(512, 256))
+        {
+            var random = new Random(42);
+            for (int y = 0; y < noise.Height; y++)
+                for (int x = 0; x < noise.Width; x++) noise.SetPixel(x, y, Color.FromArgb(random.Next(256), random.Next(256), random.Next(256)));
+            var bounded = FrameCodec.Encode(noise, "size_we", maxBytes: 4096);
+            using var boundedDecoded = FrameCodec.Decode(bounded.Data);
+            Check(bounded.Data.Length <= 4096 && bounded.Width < noise.Width &&
+                Math.Abs(bounded.Width - 2 * bounded.Height) <= 1 && boundedDecoded.Size == new Size(bounded.Width, bounded.Height) &&
+                bounded.CursorShape == "size_we" && !bounded.NearlyBlack,
+                "oversized detailed frames fit the byte budget and preserve aspect ratio and cursor metadata");
+        }
+        Check(JsonSerializer.SerializeToUtf8Bytes(new { type = "frame", data = new byte[FrameCodec.MaxJpegBytes] }).Length < 8 * 1024 * 1024,
+            "maximum JPEG plus Base64 JSON fits Relay and service IPC limits");
 
         byte[] json = JsonSerializer.SerializeToUtf8Bytes(new { type = "frame", data = frame.Data });
         using var message = JsonDocument.Parse(json);
@@ -200,10 +196,10 @@ static class Program
         try { using var ignored = FrameCodec.Decode(new byte[] { 1, 2, 3 }); } catch (ArgumentException) { rejected = true; }
         Check(rejected, "invalid JPEG rejected");
         using var recovered = FrameCodec.Decode(frame.Data);
-        Check(recovered.Width == 1600, "valid frame decodes after malformed frame");
+        Check(recovered.Width == 3200, "valid frame decodes after malformed frame");
 
         // Exercise the actual HOST receive handler without opening a network connection or visible window.
-        using var host = new MainForm(false);
+        using var host = new MainForm();
         const BindingFlags fields = BindingFlags.NonPublic | BindingFlags.Instance;
         var handler = typeof(MainForm).GetMethod("HandleMessage", fields)!;
         void Receive(object value)
@@ -212,33 +208,12 @@ static class Program
             ((Task)handler.Invoke(host, new object[] { doc.RootElement })!).GetAwaiter().GetResult();
         }
         var view = (PictureBox)typeof(MainForm).GetField("view", fields)!.GetValue(host)!;
-        var mediaChoice = (CheckBox)typeof(MainForm).GetField("useWebRtc", fields)!.GetValue(host)!;
-        mediaChoice.Checked = false;
-        Check((string)typeof(MainForm).GetProperty("RequestedMedia", fields)!.GetValue(host)! == "relay-jpeg",
-            "external network mode advertises relay JPEG at authentication");
-        mediaChoice.Checked = true;
-        Check((string)typeof(MainForm).GetProperty("RequestedMedia", fields)!.GetValue(host)! == "webrtc-v1",
-            "explicit high speed mode advertises WebRTC");
-        typeof(MainForm).GetField("running", fields)!.SetValue(host, true);
-        typeof(MainForm).GetMethod("UpdateControls", fields)!.Invoke(host, null);
-        Check(!mediaChoice.Enabled, "transport preference cannot change during a relay connection");
-        typeof(MainForm).GetField("running", fields)!.SetValue(host, false);
-        typeof(MainForm).GetMethod("UpdateControls", fields)!.Invoke(host, null);
-        Check(mediaChoice.Enabled, "transport preference can change after stopping");
-        mediaChoice.Checked = false;
         Receive(new { type = "paired" });
-        Check((bool)typeof(MainForm).GetField("relayFrames", fields)!.GetValue(host)! &&
-            typeof(MainForm).GetField("mediaSession", fields)!.GetValue(host) == null,
-            "legacy relay pairing selects JPEG without constructing WebRTC or sending rtc");
         Receive(new { type = "ended" });
-        Check(!(bool)typeof(MainForm).GetField("relayFrames", fields)!.GetValue(host)!,
-            "ending a session clears its negotiated transport");
+        Check(typeof(MainForm).GetField("role", fields) == null && typeof(MainForm).GetField("targetMode", fields) == null, "HOST has no TARGET selector or mode");
         Receive(new { type = "paired", media = "relay-jpeg" });
-        Check((bool)typeof(MainForm).GetField("relayFrames", fields)!.GetValue(host)!,
-            "explicit relay JPEG pairing selects compatibility mode");
-        typeof(MainForm).GetField("paired", fields)!.SetValue(host, true);
         Receive(new { type = "frame", data = frame.Data, cursor_shape = "size_we" });
-        Check(view.Image != null && view.Image.Width == 1600 && view.Cursor.Handle == Cursors.SizeWE.Handle,
+        Check(view.Image != null && view.Image.Width == 3200 && view.Cursor.Handle == Cursors.SizeWE.Handle,
             "HOST receive handler assigns frame and remote resize cursor");
         Receive(new { type = "frame", data = Array.Empty<byte>(), capture_error = "Desktop locked" });
         Check(view.Image == null && view.Cursor.Handle == Cursors.Default.Handle &&
@@ -278,11 +253,9 @@ static class Program
         Check(!(bool)typeof(MainForm).GetField("monitorSwitching", fields)!.GetValue(host)!,
             "removed requested display accepts primary fallback without freezing input");
         Receive(new { type = "frame", data = frame.Data, monitor = primary.Id });
-        typeof(MainForm).GetField("relayFrames", fields)!.SetValue(host, false);
-        Receive(new { type = "frame", data = "", capture_error = "WebRTC desktop locked", monitor = primary.Id });
-        Check(view.Image == null && ((RemoteView)view).Message.Contains("WebRTC desktop locked"),
-            "WebRTC capture diagnostics clear stale video through the TLS control channel");
-        typeof(MainForm).GetField("relayFrames", fields)!.SetValue(host, true);
+        Receive(new { type = "frame", data = "", capture_error = "desktop locked", monitor = primary.Id });
+        Check(view.Image == null && ((RemoteView)view).Message.Contains("desktop locked"),
+            "Relay capture diagnostics clear stale video through the TLS control channel");
         Receive(new { type = "frame", monitors = new[] { primary }, selected_monitor = primary.Id,
             restart_media = true, secure_desktop_control = true, desktop_epoch = "locked" });
         var sas = (Button)typeof(MainForm).GetField("secureAttention", fields)!.GetValue(host)!;
@@ -306,7 +279,7 @@ static class Program
         Receive(new { type = "ended" });
         Check(!transferButton.Enabled && typeof(MainForm).GetField("fileClient", fields)!.GetValue(host) == null,
             "session end disposes file RPC and disables transfers");
-        using (var stoppedHost = new MainForm(false))
+        using (var stoppedHost = new MainForm())
         {
             stoppedHost.StartPosition = FormStartPosition.Manual;
             stoppedHost.Location = new Point(-30000, -30000);
@@ -319,7 +292,7 @@ static class Program
             Check(stoppedHost.IsDisposed, "HOST closes after server connection has already been stopped");
         }
         // No FormClosed event for a form that was never shown.
-        foreach (string timerName in new[] { "health", "heartbeat", "capture", "listing" })
+        foreach (string timerName in new[] { "health", "heartbeat", "listing" })
             ((System.Windows.Forms.Timer)typeof(MainForm).GetField(timerName, fields)!.GetValue(host)!).Dispose();
         ((ToolTip)typeof(MainForm).GetField("passwordTip", fields)!.GetValue(host)!).Dispose();
     }

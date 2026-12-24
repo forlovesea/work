@@ -21,30 +21,42 @@ static class Vault {
  public static string Password(string p){
  if(new StringInfo(p).LengthInTextElements is <4 or >20)throw new Exception("암호는 4~20자로 입력하세요.");return p;}
  public static FileStream Temp()=>new(Path.Combine(Path.GetTempPath(),Guid.NewGuid()+".tmp"),FileMode.CreateNew,FileAccess.ReadWrite,FileShare.None,65536,FileOptions.DeleteOnClose);
- public static void Crypt(Stream src,Stream dst,string password,bool write,string answer=null){
- src.Position=0;
- byte[] key;
- if(write){
- var salt=RandomNumberGenerator.GetBytes(16);key=RandomNumberGenerator.GetBytes(32);
- using var rsa=Recovery(null);var wrap=rsa.Encrypt(key,RSAEncryptionPadding.OaepSHA256);
- using var g=new AesGcm(Kdf(Password(password),salt),16);
- var c=new byte[32];var tag=new byte[16];
- g.Encrypt(new byte[12],key,c,tag,wrap);
- dst.Write("FBOX01"u8);dst.Write(salt);dst.Write(wrap);dst.Write(c);dst.Write(tag);
- }else{
+ internal static byte[] ReadKey(Stream src,string password,string answer){
+ src.Position=0;byte[] key;
  if(!Read(src,6).AsSpan().SequenceEqual("FBOX01"u8))throw new InvalidDataException();
  var salt=Read(src,16);var wrap=Read(src,384);var c=Read(src,32);var tag=Read(src,16);
  if(answer==null){
  using var g=new AesGcm(Kdf(Password(password),salt),16);
  key=new byte[32];g.Decrypt(new byte[12],c,tag,key,wrap);
  }else{using var rsa=Recovery(answer);key=rsa.Decrypt(wrap,RSAEncryptionPadding.OaepSHA256);}
+ return key;
+ }
+ internal static byte[] WriteKey(Stream dst,string password){
+ var salt=RandomNumberGenerator.GetBytes(16);var key=RandomNumberGenerator.GetBytes(32);
+ using var rsa=Recovery(null);var wrap=rsa.Encrypt(key,RSAEncryptionPadding.OaepSHA256);
+ using var g=new AesGcm(Kdf(Password(password),salt),16);
+ var c=new byte[32];var tag=new byte[16];
+ g.Encrypt(new byte[12],key,c,tag,wrap);
+ dst.Write("FBOX01"u8);dst.Write(salt);dst.Write(wrap);dst.Write(c);dst.Write(tag);
+ return key;
+ }
+ public static void Crypt(Stream src,Stream dst,string password,bool write,string answer=null){
+ src.Position=0;
+ byte[] key;
+ if(write){
+ key=WriteKey(dst,password);
+ }else{
+ key=ReadKey(src,password,answer);
  }
  using var aes=new AesGcm(key,16);CryptographicOperations.ZeroMemory(key);
- byte[] input=new byte[1048576],output=new byte[input.Length],mac=new byte[16],nonce=new byte[12];
+ const int chunk=1048576;
+ var pool=System.Buffers.ArrayPool<byte>.Shared;
+ byte[] input=pool.Rent(chunk),output=pool.Rent(chunk),mac=new byte[16],nonce=new byte[12];
+ try{
  for(long i=0;;i++){
  BitConverter.TryWriteBytes(nonce.AsSpan(),i);
- int len=write?src.ReadAtLeast(input,input.Length,false):BitConverter.ToInt32(Read(src,4));
- if(len<0||len>input.Length)throw new InvalidDataException();
+ int len=write?src.ReadAtLeast(input.AsSpan(0,chunk),chunk,false):BitConverter.ToInt32(Read(src,4));
+ if(len<0||len>chunk)throw new InvalidDataException();
  if(write){
  aes.Encrypt(nonce,input.AsSpan(0,len),output.AsSpan(0,len),mac);
  dst.Write(BitConverter.GetBytes(len));dst.Write(mac);
@@ -55,7 +67,8 @@ static class Vault {
  dst.Write(output,0,len);
  if(len==0){if(src.ReadByte()!=-1)throw new InvalidDataException();break;}
  }
- dst.Flush();dst.Position=0;
+ dst.Flush();if(dst.CanSeek)dst.Position=0;
+ }finally{pool.Return(input,true);pool.Return(output,true);}
  }
  public static bool Link(string p)=>(File.GetAttributes(p)&FileAttributes.ReparsePoint)!=0;
  public static IEnumerable<string> Walk(string root,bool deep,string[] skip,string[] ext){
@@ -87,20 +100,72 @@ static class Vault {
  if(pass==null)s.CopyTo(f);
  else{
  Crypt(s,f,pass,true);f.Flush(true);
- using var check=Temp();Crypt(f,check,pass,false);
- s.Position=0;if(!SHA256.HashData(check).SequenceEqual(SHA256.HashData(s)))throw new InvalidDataException();
+ using var digest=SHA256.Create();
+ using var check=new CryptoStream(Stream.Null,digest,CryptoStreamMode.Write);
+ Crypt(f,check,pass,false);check.FlushFinalBlock();
+ s.Position=0;if(!SHA256.HashData(s).SequenceEqual(digest.Hash))throw new InvalidDataException();
  }
  f.Flush(true);}
  File.Move(tmp,path);
  }finally{File.Delete(tmp);}
  }
- public static void Lock(string root,string pass,bool remove){
+ public const string Suffix=".folderbox";
+ static IEnumerable<string> Contents(string dir){
+ foreach(var item in Directory.GetFileSystemEntries(dir)){
+ if(Link(item))throw new IOException("연결 항목을 포함한 폴더는 잠글 수 없습니다. "+item);
+ yield return item;
+ if(Directory.Exists(item))foreach(var child in Contents(item))yield return child;
+ }}
+ static void Match(ZipArchiveEntry e,string path,bool deleting){
+ if(Link(path))throw new IOException(path);
+ using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
+ using var input=e.Open();
+ if(!SHA256.HashData(f).SequenceEqual(SHA256.HashData(input)))throw new IOException("파일 변경 감지  "+path);
+ if(deleting)File.Delete(path);
+ }
+ public static void Seal(string dir,string key){
+ dir=Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir));
+ var dest=dir+Suffix;
+ if(Directory.GetParent(dir)==null||Link(dir)||File.Exists(dest)||Directory.Exists(dest)
+ ||Environment.ProcessPath.StartsWith(dir+"\\",StringComparison.OrdinalIgnoreCase)
+ ||Path.GetFullPath(Path.GetTempPath()).StartsWith(dir+"\\",StringComparison.OrdinalIgnoreCase))
+ throw new IOException("루트, 실행 또는 임시 경로이거나 잠금 파일이 이미 있습니다. "+dir);
+ var items=Contents(dir).ToArray();
+ using var zip=Temp();Pack(zip,dir,items,1);Save(zip,dest,key);
+ using var guard=File.OpenRead(dest);
+ zip.Position=0;using var z=new ZipArchive(zip,ZipArchiveMode.Read);
+ if(items.Length!=z.Entries.Count)throw new InvalidDataException();
+ foreach(bool del in new[]{false,true})
+ for(int i=items.Length-1;i>=0;i--){
+ var entry=z.Entries[i];var path=items[i];
+ if(entry.FullName.EndsWith('/')){if(del)Directory.Delete(path,false);}
+ else Match(entry,path,del);
+ }
+ Directory.Delete(dir,false);
+ }
+ public static string Destination(string file){
+ var name=Path.GetFileNameWithoutExtension(file);
+ if(string.IsNullOrWhiteSpace(name)||name.TrimEnd(' ','.')!=name)throw new InvalidDataException();
+ return Path.Combine(Path.GetDirectoryName(file),name);
+ }
+ public static void Unseal(Stream data,string dir){
+ if(Directory.Exists(dir)||File.Exists(dir))throw new IOException("복원 경로가 이미 있습니다. 기존 항목을 옮기세요. "+dir);
+ var stage=Path.Combine(Path.GetDirectoryName(dir),"FolderBox-"+Guid.NewGuid().ToString("N"));
+ Directory.CreateDirectory(stage);
+ try{
+ Extract(data,stage,false);
+ data.Position=0;using var zip=new ZipArchive(data,ZipArchiveMode.Read,true);
+ foreach(var e in zip.Entries)if(!e.FullName.EndsWith('/'))Match(e,Path.Combine(stage,e.FullName),false);
+ Directory.Move(stage,dir);
+ }catch{throw new IOException("복원 실패. 잠금 파일을 유지했습니다. 임시 복원 위치를 확인하세요. "+stage);}
+ }
+ public static void Lock(string root,string pass){
  var target=Path.Combine(root,Marker);
  if(File.Exists(target)||Link(root))throw new Exception("이미 잠겼거나 연결된 폴더입니다. "+root);
  var files=Walk(root,false,[],[]).ToArray();
- if(files.Length==0)throw new Exception("직속 파일이 없습니다. "+root);
- using var zip=Temp();Pack(zip,root,files,0);Save(zip,target,pass);
- if(!remove)return;
+
+ using var zip=Temp();Pack(zip,root,files,1);Save(zip,target,pass);
+ 
  zip.Position=0;using var z=new ZipArchive(zip,ZipArchiveMode.Read);
  foreach(var entry in z.Entries){
  string path=Path.Combine(root,entry.Name);

@@ -1,0 +1,11 @@
+build/
+.android-local/
+.gradle/
+signing/
+*.jks
+*.p12
+*.idsig
+local.properties
+
+tests/obj/
+tests/bin/

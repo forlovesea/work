@@ -1,10 +1,12 @@
-<Project Sdk="Microsoft.NET.Sdk">
+﻿<Project Sdk="Microsoft.NET.Sdk">
 <PropertyGroup>
+<Version>2.1.1</Version>
+<IncludeSourceRevisionInInformationalVersion>false</IncludeSourceRevisionInInformationalVersion>
 <OutputType>WinExe</OutputType><TargetFramework>net8.0-windows</TargetFramework>
 <UseWindowsForms>true</UseWindowsForms><ImplicitUsings>enable</ImplicitUsings>
 <RuntimeIdentifier>win-x64</RuntimeIdentifier><SelfContained>true</SelfContained>
 <PublishSingleFile>true</PublishSingleFile><IncludeNativeLibrariesForSelfExtract>true</IncludeNativeLibrariesForSelfExtract>
-<EnableCompressionInSingleFile>true</EnableCompressionInSingleFile><DebugType>none</DebugType>
+<EnableCompressionInSingleFile>false</EnableCompressionInSingleFile><DebugType>none</DebugType>
 <ApplicationIcon>box.ico</ApplicationIcon>
 <NuGetAudit>false</NuGetAudit>
-</PropertyGroup><ItemGroup><EmbeddedResource Include="recovery.bin"/></ItemGroup></Project>
+</PropertyGroup><ItemGroup><EmbeddedResource Include="ZstdSharp-LICENSE.txt"/><PackageReference Include="ZstdSharp.Port" Version="0.9.1"/><EmbeddedResource Include="recovery.bin"/><EmbeddedResource Include="locked.ico"/><EmbeddedResource Include="box.ico"/><EmbeddedResource Include="archive.ico"/></ItemGroup></Project>

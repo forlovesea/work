@@ -687,6 +687,32 @@ try {
     }
 
     $input = $requestInput;
+    if (($input['action'] ?? '') === 'navigation') {
+        $statement = $database->prepare('SELECT address FROM records WHERE id = ?');
+        $statement->execute([(int) ($input['record_id'] ?? 0)]);
+        $address = trim((string) $statement->fetchColumn());
+        if ($address === '' || $address !== ($input['address'] ?? null)) {
+            respond(409, ['error' => '주소가 변경되었거나 삭제되었습니다. 목록을 새로고침해 주세요.']);
+        }
+        $key = trim((string) getenv('KAKAO_REST_API_KEY'));
+        if ($key === '' || !function_exists('curl_init')) {
+            respond(200, ['destination' => null]);
+        }
+        session_write_close();
+        $curl = curl_init('https://dapi.kakao.com/v2/local/search/address.json?analyze_type=exact&query=' . rawurlencode($address));
+        curl_setopt_array($curl, [
+            CURLOPT_HTTPHEADER => ['Authorization: KakaoAK ' . $key],
+            CURLOPT_RETURNTRANSFER => true,
+            CURLOPT_TIMEOUT => 5,
+            CURLOPT_FAILONERROR => true,
+        ]);
+        $result = json_decode((string) curl_exec($curl), true);
+        $place = ($result['meta']['total_count'] ?? 0) === 1 ? ($result['documents'][0] ?? null) : null;
+        $x = (float) ($place['x'] ?? 0);
+        $y = (float) ($place['y'] ?? 0);
+        respond(200, ['destination' => $x > 124 && $x < 132 && $y > 32 && $y < 39
+            ? ['lng' => $x, 'lat' => $y] : null]);
+    }
 
     if (in_array($input['action'] ?? '', ['delete_selected', 'delete_filtered'], true) && !canDeleteRecords()) {
         respond(403, ['error' => '설치 정보를 삭제할 권한이 없습니다.']);

@@ -2036,3 +2036,45 @@ h2 {
 #photoDialog button, #photoDialog a { color: white; border: 1px solid #64748b; border-radius: 8px; background: #25354e; padding: 10px 16px; cursor: pointer; font-size: 14px; }
 #photoDialog #photoApply { background: var(--accent); }
 #photoDialog input { width: 110px; vertical-align: middle; }
+
+button.navigation-button { display: none; }
+@media screen and (max-width: 767px), screen and (pointer: coarse) and (max-width: 1024px) {
+    button.navigation-button {
+        display: block;
+        margin: 6px 0 10px;
+        min-height: 44px;
+        padding: 8px 14px;
+        border: 1px solid #b5d4f8;
+        border-radius: 8px;
+        background: #eff6ff;
+        color: #174f94;
+        font-weight: 700;
+    }
+}
+.navigation-dialog {
+    width: min(360px, 90vw);
+    box-sizing: border-box;
+    padding: 22px;
+    border: 0;
+    border-radius: 16px;
+    color: #183450;
+    overflow-wrap: anywhere;
+}
+.navigation-dialog::backdrop { background: rgb(13 32 52 / 48%); }
+.navigation-dialog strong { font-size: 18px; }
+.navigation-dialog p { font-size: 14px; line-height: 1.5; }
+.navigation-dialog a, .navigation-dialog button {
+    display: block;
+    width: 100%;
+    box-sizing: border-box;
+    margin-top: 8px;
+    padding: 12px;
+    border: 0;
+    border-radius: 8px;
+    background: #195796;
+    color: white;
+    text-align: center;
+    text-decoration: none;
+    font-weight: 700;
+}
+.navigation-dialog button { background: #edf2f7; color: #193755; }

@@ -1863,6 +1863,61 @@ function exportResults() {
     window.print();
 }
 
+function navigationLinks(address, destination) {
+    const name = encodeURIComponent(address);
+    const app = encodeURIComponent(location.origin);
+    if (!destination) return [
+        ['T맵', `tmap://search?name=${name}`],
+        ['카카오맵', `kakaomap://search?q=${name}`],
+        ['네이버지도', `nmap://search?query=${name}&appname=${app}`],
+    ];
+    const { lat, lng } = destination;
+    return [
+        ['T맵', `tmap://route?goalx=${lng}&goaly=${lat}&goalname=${name}`],
+        ['카카오맵', `kakaomap://route?ep=${lat},${lng}&by=car`],
+        ['네이버지도', `nmap://navigation?dlat=${lat}&dlng=${lng}&dname=${name}&appname=${app}`],
+    ];
+}
+
+async function openNavigation(record) {
+    const address = record.address.trim();
+    const dialog = document.createElement('dialog');
+    dialog.className = 'navigation-dialog';
+    dialog.setAttribute('aria-label', '네비게이션 연결');
+    dialog.innerHTML = `<strong>네비게이션 연결</strong><p></p>
+        <p role="status">도착지를 확인하고 있습니다.</p><div></div>
+        <button type="button">닫기</button>`;
+    dialog.querySelector('p').textContent = address;
+    dialog.querySelector('button').onclick = () => dialog.close();
+    dialog.onclose = () => dialog.remove();
+    document.body.append(dialog);
+    dialog.showModal();
+    const status = dialog.querySelector('[role="status"]');
+    try {
+        const response = await authenticatedFetch('api.php', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ action: 'navigation', record_id: record.id, address }),
+        });
+        const data = await response.json();
+        if (!response.ok) {
+            status.textContent = data.error || '주소를 확인할 수 없습니다.';
+            return;
+        }
+        status.textContent = data.destination
+            ? '휴대폰에 설치된 앱을 선택하면 이 주소가 도착지로 설정됩니다.'
+            : '좌표를 확인하지 못했습니다. 설치된 앱에서 주소를 검색한 뒤 도착지를 선택해 주세요.';
+        for (const [label, href] of navigationLinks(address, data.destination)) {
+            const link = document.createElement('a');
+            link.href = href;
+            link.textContent = label + (data.destination ? ' 길찾기' : ' 주소 검색');
+            dialog.querySelector('div').append(link);
+        }
+    } catch {
+        status.textContent = '주소 조회에 실패했습니다. 연결 상태를 확인한 뒤 다시 시도해 주세요.';
+    }
+}
+
 function createRecordCard(record, index = 0) {
     const article = document.createElement('article');
     article.className = 'record-card';
@@ -1897,6 +1952,15 @@ function createRecordCard(record, index = 0) {
         detail.className = 'record-site-detail';
         detail.textContent = `${label}: ${value}`;
         main.append(detail);
+        if (label === '주소' && value.trim()) {
+            const button = document.createElement('button');
+            button.type = 'button';
+            button.className = 'navigation-button';
+            button.textContent = '네비게이션 연결';
+            button.setAttribute('aria-haspopup', 'dialog');
+            button.addEventListener('click', () => openNavigation(record));
+            main.append(button);
+        }
     }
 
     if (record.photos?.length) installationPhotos.show(main, record.photos);

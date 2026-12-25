@@ -1,6 +1,6 @@
 param([switch]$IncludeService = $true)
 $ErrorActionPreference = 'Stop'
-$version = '0.4.5'
+$version = '0.4.6'
 $clientExeName = "PCRemoteControl.Host-v$version.exe"
 $releaseDir = Join-Path $PSScriptRoot "release/v$version"
 $publishDir = Join-Path $PSScriptRoot "Client/obj/publish-v$version"
@@ -10,8 +10,8 @@ if ($LASTEXITCODE -ne 0) { throw 'Client publish failed' }
 Copy-Item -LiteralPath "$publishDir/PCRemoteControl.exe" -Destination (Join-Path $releaseDir $clientExeName) -Force
 $releaseExecutables = @((Join-Path $releaseDir $clientExeName))
 if ($IncludeService) {
-    & "$PSScriptRoot/build-service.ps1"
-    $releaseExecutables += Join-Path $releaseDir "PCRemoteControl.Target-v$version.exe"
+    & "$PSScriptRoot/build-service.ps1" -ReleaseVersion $version
+    $releaseExecutables += Join-Path $releaseDir "PCRemoteControl.Target-v0.4.5.exe"
 }
 $releaseExecutables |
     ForEach-Object {

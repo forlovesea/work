@@ -122,7 +122,7 @@ sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "PCRemoteControl v0.4.5 · HOST";
+        Text = "PCRemoteControl v0.4.6 · HOST";
         Size = new Size(1180, 780); MinimumSize = new Size(800, 500); KeyPreview = true;
         LoadSettings();
         health.Tick += async (_, _) => { CheckFrameHealth(); await RecoverSession(); };
@@ -201,12 +201,7 @@ sealed class MainForm : Form
         secureAttention.Click += async (_, _) => { if (paired && serviceTarget) await Send(new { type = "input", action = "sas" }); };
         monitors.SelectionChangeCommitted += async (_, _) =>
         {
-            if (monitors.SelectedItem is not MonitorInfo selected || selected.Id == remoteMonitor) return;
-            pendingMonitor = selected.Id;
-            monitorSwitching = true; UpdateControls();
-            await ReleaseRemoteInput();
-            ClearMonitorFrame();
-            await Send(new { type = "input", action = "select_monitor", monitor = selected.Id });
+            if (monitors.SelectedItem is MonitorInfo selected) await SelectMonitor(selected);
         };
         heartbeat.Tick += async (_, _) => await Send(new { type = "ping" });
         listing.Tick += async (_, _) =>
@@ -246,6 +241,12 @@ sealed class MainForm : Form
         };
         KeyDown += async (_, e) =>
         {
+            if (e.KeyData == Keys.F12 && CanChooseMonitor)
+            {
+                e.SuppressKeyPress = true;
+                await ChooseMonitor();
+                return;
+            }
             if (CanInput && e.Control && (e.KeyCode == Keys.D0 || e.KeyCode == Keys.NumPad0))
             { view.ResetZoom(); e.SuppressKeyPress = true; return; }
             if (e.KeyCode == Keys.F11) { ToggleFull(); e.SuppressKeyPress = true; return; }
@@ -254,6 +255,7 @@ sealed class MainForm : Form
         };
         KeyUp += async (_, e) =>
         {
+            if (e.KeyData == Keys.F12 && CanChooseMonitor) { e.SuppressKeyPress = true; return; }
             if (CanInput && e.Control && (e.KeyCode == Keys.D0 || e.KeyCode == Keys.NumPad0))
             { e.SuppressKeyPress = true; return; }
             if (CanInput && e.KeyCode != Keys.F11)
@@ -664,6 +666,78 @@ sealed class MainForm : Form
         if (wheel != 0) m["wheel"] = wheel;
         await Send(m);
     }
+    bool CanChooseMonitor => fullScreen && paired && monitors.Items.Count > 1;
+
+    async Task SelectMonitor(MonitorInfo selected)
+    {
+        if (!paired || monitorSwitching || selected.Id == remoteMonitor ||
+            !monitors.Items.Cast<MonitorInfo>().Any(item => item.Id == selected.Id)) return;
+        pendingMonitor = selected.Id;
+        monitorSwitching = true; UpdateControls();
+        await ReleaseRemoteInput();
+        ClearMonitorFrame();
+        await Send(new { type = "input", action = "select_monitor", monitor = selected.Id });
+    }
+
+    async Task ChooseMonitor()
+    {
+        if (!CanChooseMonitor || monitorSwitching) return;
+        using var picker = new Form
+        {
+            Text = "TARGET 모니터 선택 · 숫자 키 또는 클릭",
+            StartPosition = FormStartPosition.CenterParent, ShowInTaskbar = false,
+            FormBorderStyle = FormBorderStyle.FixedDialog, MaximizeBox = false,
+            MinimizeBox = false, KeyPreview = true, AutoSize = true,
+            AutoSizeMode = AutoSizeMode.GrowAndShrink
+        };
+        var list = new FlowLayoutPanel
+        {
+            AutoSize = true, FlowDirection = FlowDirection.TopDown,
+            Padding = new Padding(10), Height = Math.Min(500, view.Height / 2)
+        };
+        picker.Controls.Add(list);
+        var items = monitors.Items.Cast<MonitorInfo>().ToArray();
+        MonitorInfo? choice = null;
+        void Choose(MonitorInfo item) { choice = item; picker.Close(); }
+        for (int i = 0; i < items.Length; i++)
+        {
+            var item = items[i];
+            var button = new AppButton
+            {
+                Text = $"{i + 1}    {item.Label}", AutoSize = true, MinimumSize = new Size(320, 36),
+                Variant = item.Id == remoteMonitor ? AppButtonVariant.Primary : AppButtonVariant.Secondary
+            };
+            button.Click += (_, _) => Choose(item);
+            list.Controls.Add(button);
+        }
+        static int ShortcutIndex(Keys key) => key switch
+        {
+            >= Keys.D1 and <= Keys.D9 => key - Keys.D1,
+            >= Keys.NumPad1 and <= Keys.NumPad9 => key - Keys.NumPad1,
+            _ => -1
+        };
+        // Keep repeated key presses inside the dialog until the key is released.
+        picker.KeyDown += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Escape || ShortcutIndex(e.KeyCode) >= 0) e.Handled = true;
+        };
+        picker.KeyUp += (_, e) =>
+        {
+            if (e.KeyCode == Keys.Escape) { e.SuppressKeyPress = true; picker.Close(); return; }
+            int index = ShortcutIndex(e.KeyCode);
+            if (index >= 0 && index < items.Length)
+            {
+                e.SuppressKeyPress = true;
+                Choose(items[index]);
+            }
+        };
+        DarkTheme.Apply(picker);
+        picker.ShowDialog(this);
+        if (IsDisposed || Disposing || !fullScreen) return;
+        view.Focus();
+        if (choice != null) await SelectMonitor(choice);
+    }
+
     void ToggleFull()
     {
         if (!fullScreen)
@@ -671,11 +745,12 @@ sealed class MainForm : Form
             oldBounds = Bounds; oldState = WindowState; WindowState = FormWindowState.Normal;
             FormBorderStyle = FormBorderStyle.None; Bounds = Screen.FromControl(this).Bounds;
             settings.Visible = side.Visible = false; fullScreen = true; view.Focus();
-            using var hint = new FullscreenHintDialog();
+            using var hint = new FullscreenHintDialog(CanChooseMonitor);
             hint.ShowDialog(this);
             if (IsDisposed || Disposing) return;
             if (hint.ExitFullscreen && fullScreen) ToggleFull();
             view.Focus();
+            if (hint.ChooseMonitor) _ = ChooseMonitor();
         }
         else
         {

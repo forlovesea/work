@@ -6,9 +6,9 @@
     <ImplicitUsings>enable</ImplicitUsings>
     <Nullable>enable</Nullable>
     <ApplicationManifest>app.manifest</ApplicationManifest>
-    <AssemblyVersion>0.4.5.0</AssemblyVersion>
-    <FileVersion>0.4.5.0</FileVersion>
-    <InformationalVersion>v0.4.5</InformationalVersion>
+    <AssemblyVersion>0.4.6.0</AssemblyVersion>
+    <FileVersion>0.4.6.0</FileVersion>
+    <InformationalVersion>v0.4.6</InformationalVersion>
   </PropertyGroup>
   <ItemGroup>
     <Compile Remove="Desktop.cs" />

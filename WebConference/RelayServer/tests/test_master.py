@@ -141,14 +141,14 @@ def test_reset_expiry_and_login_rate_limit(master_client):
     assert client.post("/api/master/login", json={"key": "wrong"}).status_code == 429
 
 
-def test_master_reserved_slot_and_email_users_remain_restricted(master_client):
+def test_master_respects_capacity_and_email_users_remain_restricted(master_client):
     client, _ = master_client
     headers = login(client)
     host = create(client, headers)
     client.app.state.hub.max_people = 1
     assert client.post("/api/join", json={"name": "일반", "code": host["code"]}).status_code == 409
     result = client.post("/api/join", headers=headers, json={"name": "관리자", "code": host["code"]})
-    assert result.status_code == 200
+    assert result.status_code == 409
     assert client.post("/api/join", headers=headers, json={"name": "추가 관리자", "code": host["code"]}).status_code == 409
 
 

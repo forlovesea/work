@@ -1,4 +1,4 @@
-"""Local WebRTC quality UI, real fake-camera tracks, and deterministic bad-link tests."""
+﻿"""Local WebRTC quality UI, real fake-camera tracks, and deterministic bad-link tests."""
 import sys
 import tempfile
 import threading
@@ -65,6 +65,8 @@ def main():
                 # Actual getStats + aiortc connection above; deterministic adaptation below.
                 page.evaluate("clearInterval(qualityTimer)")
                 page.wait_for_function('!qualityBusy')
+                page.evaluate("qualitySampler.read=async()=>({level:5,outgoing:3000000})")
+                page.evaluate('async()=>{for(let i=0;i<10;i++) await sampleQuality()}')
                 for selection, height, bitrate in [('low',360,350000),('high',720,1500000),('full',1080,2500000)]:
                     page.locator('#camera-quality').select_option(selection)
                     page.wait_for_function(f"!document.querySelector('#camera-quality').disabled && state.cameraTrack.getSettings().height === {height}")
@@ -74,33 +76,43 @@ def main():
                 page.evaluate("qualitySampler.read=async()=>({level:1,rtt:900,loss:15,jitter:160,outgoing:250000})")
                 page.evaluate('async()=>{await sampleQuality();await sampleQuality()}')
                 assert page.evaluate('state.cameraTrack.getSettings().height') == 360
-                expect(page.locator('#network-label')).to_have_text('매우 불안정 1/5')
+                expect(page.locator('#network-label')).to_have_text('음성 우선 · 영상 일시 중지')
+                notice = page.locator('#audio-only-notice')
+                expect(notice).to_be_visible()
+                page.locator('#audio-only-ok').click()
+                page.evaluate('sampleQuality()')
+                expect(notice).to_be_hidden()
                 page.evaluate("qualitySampler.read=async()=>({level:5,rtt:50,loss:0,jitter:5,outgoing:3000000})")
-                page.evaluate('async()=>{for(let i=0;i<5;i++) await sampleQuality()}')
+                page.evaluate('async()=>{for(let i=0;i<10;i++) await sampleQuality()}')
                 assert page.evaluate('state.cameraTrack.getSettings().height') == 720
-                # A poor receive-only path affects the badge, not our upload adaptation.
+                expect(notice).to_be_hidden()
+                # A second outage must show the notice again.
                 page.evaluate("""async()=>{
-                  state.peers.set('test-path', {});
+                  state.peers.set('test-path', {close() {}});
                   qualitySampler.read=async pc=>pc===state.publisher?{level:5,outgoing:3000000}:{level:1,loss:20};
                   await sampleQuality();await sampleQuality();state.peers.delete('test-path');
                 }""")
-                assert page.evaluate('state.cameraTrack.getSettings().height') == 720
-                expect(page.locator('#network-label')).to_have_text('매우 불안정 1/5')
+                expect(notice).to_be_visible()
+                expect(page.locator('#network-label')).to_have_text('음성 우선 · 영상 일시 중지')
                 page.evaluate("qualitySampler.read=async()=>({level:5,rtt:50,loss:0,jitter:5,outgoing:3000000})")
-                page.evaluate('sampleQuality()')
+                page.evaluate('async()=>{for(let i=0;i<10;i++) await sampleQuality()}')
+                expect(notice).to_be_hidden()
                 page.screenshot(path=str(output/'quality-desktop.png'))
                 # Manual mode is not overridden by the automatic controller.
                 page.locator('#camera-quality').select_option('medium')
                 expect(page.locator('#camera-quality')).to_be_enabled()
                 page.evaluate("qualitySampler.read=async()=>({level:1,rtt:900,loss:15,jitter:160})")
                 page.evaluate('async()=>{await sampleQuality();await sampleQuality()}')
+                assert page.evaluate('videoSender().track === null')
+                page.evaluate("qualitySampler.read=async()=>({level:5,outgoing:3000000})")
+                page.evaluate('async()=>{for(let i=0;i<10;i++) await sampleQuality()}')
                 assert page.evaluate('state.cameraTrack.getSettings().height') == 540
                 # Screen track shares the sender but must not inherit the webcam bitrate cap.
                 assert page.evaluate('''async()=>{
                   const c=document.createElement('canvas');c.width=1280;c.height=720;
                   state.shareTrack=c.captureStream(15).getVideoTracks()[0];
                   await replaceTrack('video',state.shareTrack);await applyCameraQuality();
-                  return state.publisher.getSenders().find(s=>s.track?.kind==='video').getParameters().encodings[0].maxBitrate===undefined;
+                  return state.publisher.getSenders().find(s=>s.track?.kind==='video').getParameters().encodings[0].maxBitrate===900000;
                 }''')
                 page.locator('#camera-quality').select_option('low')
                 expect(page.locator('#camera-quality')).to_be_enabled()

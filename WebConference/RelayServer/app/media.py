@@ -35,6 +35,44 @@ def windows_available_commit():
     return None
 
 
+class SubscriptionTrack(MediaStreamTrack):
+    """Keep RTP negotiated while skipping idle encoders and relay consumers."""
+
+    def __init__(self, relay, source):
+        super().__init__()
+        self.kind = source.kind
+        self.relay, self.source = relay, source
+        self.active = asyncio.Event()
+        self.proxy = None
+
+    def enable(self, enabled):
+        if enabled:
+            self.active.set()
+        else:
+            self.active.clear()
+
+    async def recv(self):
+        while self.readyState == "live":
+            if not self.active.is_set() and self.proxy:
+                self.proxy.stop()
+                self.proxy = None
+            await self.active.wait()
+            if self.readyState != "live":
+                break
+            if self.proxy is None:
+                self.proxy = self.relay.subscribe(self.source, buffered=False)
+            frame = await self.proxy.recv()
+            if self.active.is_set():
+                return frame
+        raise MediaStreamError
+
+    def stop(self):
+        super().stop()
+        self.active.set()
+        if self.proxy:
+            self.proxy.stop()
+
+
 class AudioGate(MediaStreamTrack):
     kind = "audio"
 

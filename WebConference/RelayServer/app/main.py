@@ -22,7 +22,7 @@ from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel, Field
 
 from .domain import Participant, Room, RuleError, Store
-from .media import AudioGate, SpeechService
+from .media import AudioGate, SpeechService, SubscriptionTrack
 from .minutes_export import export_minutes
 from .approvals import ApprovalService, MASTER_EMAIL
 from .master_auth import MasterAuth
@@ -66,7 +66,7 @@ class Hub:
         self.tokens: dict[str, tuple[Room, Participant]] = {}
         self.relay = MediaRelay()
         self.ice = json.loads(os.getenv("ICE_SERVERS_JSON", "[]"))
-        self.max_people = int(os.getenv("MAX_PARTICIPANTS", "8"))
+        self.max_people = min(30, max(1, int(os.getenv("MAX_PARTICIPANTS", "30"))))
         self.max_rooms = int(os.getenv("MAX_ROOMS", "30"))
 
     def rtc_config(self):
@@ -79,7 +79,7 @@ class Hub:
         return found
 
     def add_person(self, room, name, *, master=False):
-        if len(room.participants) >= self.max_people + (1 if master else 0):
+        if len(room.participants) >= self.max_people:
             raise RuleError("방의 최대 인원에 도달했습니다.")
         if not name.strip():
             raise RuleError("이름을 입력하세요.")
@@ -106,7 +106,25 @@ class Hub:
         await asyncio.gather(*(self.send(p, event) for p in list(room.participants.values())))
 
     async def state(self, room):
-        await self.broadcast(room, {"type": "state", "room": room.snapshot()})
+        snapshot = room.snapshot()
+        events = []
+        for p in list(room.participants.values()):
+            videos = self.route_media(room, p)
+            events.append(self.send(p, {"type": "state", "room": {**snapshot, "videos": videos}}))
+        await asyncio.gather(*events)
+
+    @staticmethod
+    def route_media(room, viewer):
+        candidates = [p for p in room.participants.values()
+                      if p is not viewer and p.ready and not p.video_paused and (p.camera or p.sharing)]
+        candidates.sort(key=lambda p: (not p.sharing, p.id != room.presenter_id, not room.can_speak(p.id)))
+        videos = [p.id for p in candidates[:viewer.video_limit]]
+        for pid, pc in viewer.subscriptions.items():
+            for sender in pc.getSenders():
+                track = sender.track
+                if isinstance(track, SubscriptionTrack):
+                    track.enable(room.can_speak(pid) if track.kind == "audio" else pid in videos)
+        return videos
 
     async def speech_status(self, room, pending):
         await self.broadcast(room, {"type": "speech_status", "pending": pending})
@@ -175,7 +193,8 @@ class Hub:
         try:
             await pc.setRemoteDescription(RTCSessionDescription(sdp=sdp, type="offer"))
             for source in target.tracks.values():
-                pc.addTrack(self.relay.subscribe(source, buffered=False))
+                pc.addTrack(SubscriptionTrack(self.relay, source))
+            self.route_media(room, p)
             await pc.setLocalDescription(await pc.createAnswer())
             return {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type}
         except Exception:
@@ -238,6 +257,18 @@ class Hub:
             if action == "publish":
                 return await self.publish(room, p, sdp)
             return await self.subscribe(room, p, data.get("target"), sdp)
+        if action == "video_limit":
+            limit = data.get("limit")
+            if type(limit) is not int or limit not in (0, 1, 4):
+                raise RuleError("잘못된 영상 수입니다.")
+            changed = p.video_paused != (limit == 0)
+            p.video_limit, p.video_paused = limit, limit == 0
+            if changed:
+                await self.state(room)
+            else:
+                videos = self.route_media(room, p)
+                await self.send(p, {"type": "state", "room": {**room.snapshot(), "videos": videos}})
+            return {}
         if action == "devices":
             for key in ("mic", "camera"):
                 if key in data:

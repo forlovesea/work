@@ -56,13 +56,31 @@ window.MoaQuality = (() => {
       return { ...result, level: grade(result), outgoing, cpuLimited };
     }
   }
+  class VideoPolicy {
+    constructor() { this.limit = 4; this.bad = 0; this.good = 0; }
+    update(level, outgoing, smallRoom = false) {
+      const poor = (level > 0 && level <= 2) || (finite(outgoing) && outgoing < 220000);
+      this.bad = poor ? this.bad + 1 : 0;
+      // A paused video sender may retain its last bandwidth estimate. Probe with one stream.
+      const healthy = level >= 4 && (!this.limit || !finite(outgoing) || outgoing >= 600000);
+      this.good = healthy && (!this.limit || !poor) ? this.good + 1 : 0;
+      if (this.good >= 5) {
+        this.limit = this.limit ? 4 : 1;
+        this.good = this.bad = 0;
+      } else if (this.bad >= 2 || level === 1) this.limit = 0;
+      else if (this.limit && (poor || (level === 3 && !smallRoom) || (finite(outgoing) && outgoing < 600000))) this.limit = 1;
+      return this.limit;
+    }
+  }
+
   class AutoProfile {
-    constructor() { this.current = "medium"; this.candidate = null; this.hits = 0; }
-    update(sample) {
+    constructor(smallRoom = false) { this.current = smallRoom ? "high" : "medium"; this.candidate = null; this.hits = 0; }
+    update(sample, allowFullHD = false) {
       if (!sample?.level) { this.hits = 0; this.candidate = null; return this.current; }
       let desired = sample.level <= 2 ? "low" : sample.level === 3 ? "medium" : "high";
       if (finite(sample.outgoing)) {
-        if (sample.outgoing < 600000) desired = "low";
+        if (allowFullHD && sample.level === 5 && sample.outgoing >= 4000000) desired = "full";
+        else if (sample.outgoing < 600000) desired = "low";
         else if (sample.outgoing < 1800000 && desired === "high") desired = "medium";
       }
       if (sample.cpuLimited) desired = "low";
@@ -77,5 +95,5 @@ window.MoaQuality = (() => {
     const p = profiles[key];
     return { width: { ideal: p.width }, height: { ideal: p.height }, frameRate: { ideal: p.fps, max: p.fps } };
   }
-  return { profiles, labels, grade, Sampler, AutoProfile, constraints };
+  return { profiles, labels, grade, Sampler, VideoPolicy, AutoProfile, constraints };
 })();

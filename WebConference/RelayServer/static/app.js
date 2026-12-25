@@ -12,12 +12,19 @@ const state = {
 };
 let toastTimer;
 let qualityTimer = null, qualityGeneration = 0, qualityBusy = false;
-let qualitySampler = new MoaQuality.Sampler(), autoProfile = new MoaQuality.AutoProfile();
+let qualitySampler = new MoaQuality.Sampler(), autoProfile = new MoaQuality.AutoProfile((state.room?.participants.length ?? 1) <= 4);
 let qualityMode = "auto", qualityJob = Promise.resolve(), qualityApplied = "", qualityError = "";
-function cameraProfile() { return qualityMode === "auto" ? autoProfile.current : qualityMode; }
+let videoPolicy = new MoaQuality.VideoPolicy(), reportedLimit = 4;
+function videoSender() {
+  return state.publisher?.getTransceivers().find(t => t.receiver.track.kind === "video")?.sender;
+}
+function cameraProfile() {
+  if (videoPolicy.limit < 4 || state.room?.participants.length > 8) return "low";
+  return qualityMode === "auto" ? autoProfile.current : qualityMode;
+}
 function renderCameraQuality() {
   const settings = state.cameraTrack?.getSettings() || {};
-  const label = qualityMode === "auto" ? `자동 목표 ${MoaQuality.profiles[cameraProfile()].label}` : MoaQuality.profiles[qualityMode].label;
+  const label = !videoPolicy.limit ? "영상 송신 일시 중지" : cameraProfile() !== qualityMode && qualityMode !== "auto" ? "음성 우선 360p" : qualityMode === "auto" ? `자동 목표 ${MoaQuality.profiles[cameraProfile()].label}` : MoaQuality.profiles[qualityMode].label;
   $("camera-quality-info").textContent = `${label} · ${state.cameraTrack ? `${settings.width || "?"}×${settings.height || "?"}` : "카메라 꺼짐"}${state.shareTrack ? " · 화면 공유 중" : ""}${qualityError ? " · 일부 설정 미지원" : ""}`;
   $("camera-quality-info").title = qualityError || "선택한 화질은 목표값입니다. 실제 해상도는 카메라와 브라우저 지원 범위에 따라 달라집니다.";
 }
@@ -32,13 +39,20 @@ function applyCameraQuality() {
       catch (error) { qualityError = "카메라가 선택한 해상도 또는 프레임 설정을 지원하지 않습니다."; }
     }
     if (generation !== qualityGeneration || track !== state.cameraTrack) return;
-    const sender = state.publisher?.getSenders().find(s => s.track?.kind === "video");
+    const sender = videoSender();
     if (sender) {
+      const desired = videoPolicy.limit ? state.shareTrack || track : null;
+      if (sender.track !== desired) await sender.replaceTrack(desired);
       try {
         const params = sender.getParameters();
         if (params.encodings?.length) {
           for (const encoding of params.encodings) {
-            if (state.shareTrack || !track) { delete encoding.maxBitrate; delete encoding.maxFramerate; }
+            encoding.priority = "low";
+            encoding.networkPriority = "low";
+            if (state.shareTrack) {
+              encoding.maxBitrate = videoPolicy.limit === 4 ? 900000 : 300000;
+              encoding.maxFramerate = videoPolicy.limit === 4 ? 12 : 5;
+            }
             else { encoding.maxBitrate = p.bitrate; encoding.maxFramerate = p.fps; }
           }
           await sender.setParameters(params);
@@ -51,8 +65,10 @@ function applyCameraQuality() {
   return qualityJob;
 }
 function resetQualityMonitor() {
+  $("audio-only-notice").hidden = true;
   clearInterval(qualityTimer); qualityTimer = null; qualityGeneration++; qualityBusy = false;
-  qualitySampler = new MoaQuality.Sampler(); autoProfile = new MoaQuality.AutoProfile();
+  qualitySampler = new MoaQuality.Sampler(); autoProfile = new MoaQuality.AutoProfile((state.room?.participants.length ?? 1) <= 4);
+  videoPolicy = new MoaQuality.VideoPolicy(); reportedLimit = 4;
   qualityApplied = ""; qualityError = "";
   $("network-quality").dataset.level = "0";
   $("network-label").textContent = "통신 측정 중";
@@ -66,19 +82,32 @@ async function sampleQuality() {
   try {
     const samples = await Promise.all(connections.map(pc => qualitySampler.read(pc).catch(() => ({ level: 0 }))));
     if (generation !== qualityGeneration || publisher !== state.publisher) return;
-    const known = samples.filter(s => s.level > 0);
+    // A single failed remote connection should not disable every other participant.
+    const known = samples.filter((s, i) => s.level > 0 && (!i || !s.disconnected));
     const level = known.length ? Math.min(...known.map(s => s.level)) : 0;
     $("network-quality").dataset.level = String(level);
     $("network-label").textContent = level ? `${MoaQuality.labels[level]} ${level}/5` : "통신 측정 중";
     const max = key => { const a = samples.map(s => s[key]).filter(v => typeof v === "number" && Number.isFinite(v)); return a.length ? Math.max(...a) : null; };
     const format = (value, unit) => value === null ? "측정값 없음" : `${value.toFixed(unit === "%" ? 1 : 0)}${unit}`;
     $("network-metrics").textContent = `왕복 지연 ${format(max("rtt"), "ms")} · 손실 ${format(max("loss"), "%")} · 지터 ${format(max("jitter"), "ms")}${samples.some(s => s.disconnected) ? " · 미디어 연결 끊김" : ""}${known.length < samples.length ? " · 일부 경로 측정 중" : ""}`;
-    if (qualityMode === "auto") {
-      autoProfile.update(samples[0]);
-      if (qualityApplied !== cameraProfile()) await applyCameraQuality();
+    const smallRoom = state.room?.participants.length <= 4;
+    const limit = videoPolicy.update(level, samples[0].outgoing, smallRoom);
+    if (!limit) $("network-label").textContent = "음성 우선 · 영상 일시 중지";
+    else if (limit === 1) $("network-label").textContent += " · 영상 1개";
+    if (qualityMode === "auto") autoProfile.update(samples[0], smallRoom && level === 5 && limit === 4 && !state.shareTrack);
+    if (limit !== reportedLimit || qualityApplied !== cameraProfile()) await applyCameraQuality();
+    if (generation !== qualityGeneration || limit === reportedLimit) return;
+    await rpc("video_limit", { limit });
+    if (generation !== qualityGeneration) return;
+    if (!limit) $("audio-only-notice").hidden = false;
+    else if (!reportedLimit) {
+      $("audio-only-notice").hidden = true;
+      toast("인터넷 연결이 안정되어 영상을 다시 사용할 수 있어요.");
     }
+    reportedLimit = limit;
   } finally { if (generation === qualityGeneration) qualityBusy = false; }
 }
+$("audio-only-ok").onclick = () => { $("audio-only-notice").hidden = true; };
 function startQualityMonitor() {
   resetQualityMonitor();
   qualityTimer = setInterval(() => { sampleQuality().catch(() => {}); }, 3000);
@@ -393,6 +422,16 @@ async function publish() {
   for (const track of state.local.getTracks()) pc.addTrack(track, state.local);
   pc.onconnectionstatechange = () => { if (pc.connectionState === "failed") toast("미디어 연결 실패 · 서버의 UDP 방화벽과 TURN 설정을 확인한 후 다시 입장하세요."); };
   await negotiate(pc, "publish");
+  const audio = pc.getSenders().find(s => s.track?.kind === "audio");
+  if (audio) {
+    const params = audio.getParameters();
+    for (const encoding of params.encodings || []) {
+      encoding.priority = "high";
+      encoding.networkPriority = "high";
+      encoding.maxBitrate = 40000;
+    }
+    await audio.setParameters(params).catch(() => {});
+  }
   startQualityMonitor();
   await applyCameraQuality();
 }
@@ -484,6 +523,10 @@ function renderPeople() {
   }
 }
 function streamFor(pid) { return pid === state.session?.participant_id ? state.local : state.streams.get(pid); }
+function videoVisible(person) {
+  if (person.id === state.session.participant_id) return person.camera || person.sharing;
+  return state.room.videos?.includes(person.id);
+}
 function renderTiles() {
   if (!state.room) return;
   const ids = new Set(state.room.participants.map(p => p.id));
@@ -500,7 +543,7 @@ function renderTiles() {
     }
     const video = tile.querySelector("video"), stream = streamFor(person.id);
     if (stream && video.srcObject !== stream) video.srcObject = stream;
-    const visible = (person.camera || person.sharing) && !!stream?.getVideoTracks().length;
+    const visible = videoVisible(person) && !!stream?.getVideoTracks().length;
     video.hidden = !visible; tile.querySelector(".avatar").hidden = visible; tile.querySelector(".avatar").textContent = person.name.slice(0, 1);
     tile.querySelector(".tile-label").textContent = person.name + (person.id === state.session.participant_id ? " (나)" : "");
     tile.querySelector(".tile-status").textContent = person.can_speak ? "음성 켜짐" : "음성 꺼짐";
@@ -512,9 +555,9 @@ function renderFocus() {
   const person = state.room.participants.find(p => p.id === state.room.presenter_id), stream = person ? streamFor(person.id) : null;
   if ($("focus-video").srcObject !== (stream || null)) $("focus-video").srcObject = stream || null;
   if (stream && state.view === "focus") $("focus-video").play().catch(() => {});
-  const visible = person && (person.camera || person.sharing) && stream?.getVideoTracks().length;
+  const visible = person && videoVisible(person) && stream?.getVideoTracks().length;
   $("focus-placeholder").hidden = !!visible;
-  $("focus-placeholder").textContent = person ? `${person.name} 님의 카메라가 꺼져 있습니다.` : "발표자를 기다리고 있습니다.";
+  $("focus-placeholder").textContent = person ? (person.camera || person.sharing ? "음성 우선 · 영상 대기 중" : `${person.name} 님의 카메라가 꺼져 있습니다.`) : "발표자를 기다리고 있습니다.";
   $("focus-name").textContent = person ? `${person.name}${person.sharing ? " · 화면 공유 중" : " · 발표자"}` : "";
 }
 function setView(view) {
@@ -531,8 +574,8 @@ function updateControls() {
   $("share").classList.toggle("on", !!state.shareTrack); $("share").querySelector("b").textContent = state.shareTrack ? "공유 중지" : "화면·파일 공유";
 }
 async function replaceTrack(kind, track) {
-  const sender = state.publisher?.getSenders().find(s => s.track?.kind === kind);
-  if (sender) await sender.replaceTrack(track);
+  const sender = kind === "video" ? videoSender() : state.publisher?.getSenders().find(s => s.track?.kind === kind);
+  if (sender) await sender.replaceTrack(kind === "video" && (!videoPolicy.limit || track === state.blankTrack) ? null : track);
   const old = state.local?.getTracks().find(t => t.kind === kind);
   if (old) state.local.removeTrack(old); state.local?.addTrack(track);
 }

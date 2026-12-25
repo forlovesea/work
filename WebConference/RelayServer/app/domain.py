@@ -31,6 +31,8 @@ class Participant:
     ws: Any = None
     send_lock: Any = None
     publisher: Any = None
+    video_limit: int = 4
+    video_paused: bool = False
     subscriptions: dict = field(default_factory=dict)
     tracks: dict = field(default_factory=dict)
     tasks: list = field(default_factory=list)

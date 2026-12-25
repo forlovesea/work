@@ -1,4 +1,6 @@
 import asyncio
+import math
+from array import array
 from fractions import Fraction
 from pathlib import Path
 
@@ -6,7 +8,7 @@ import pytest
 from aiortc import AudioStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSessionDescription, VideoStreamTrack
 from av import AudioFrame
 
-from app.domain import Participant, Room, Store, minutes_markdown
+from app.domain import Participant, Room, RuleError, Store, minutes_markdown
 from app.main import Hub
 from app.media import AudioGate, SpeechService
 
@@ -31,7 +33,9 @@ class Tone(AudioStreamTrack):
     async def recv(self):
         frame = await super().recv()
         for plane in frame.planes:
-            plane.update(b"\x10\x27" * (plane.buffer_size // 2))
+            # Opus filters a constant DC signal to silence.
+            plane.update(array("h", (int(10000 * math.sin(i * math.pi / 8))
+                                     for i in range(plane.buffer_size // 2))).tobytes())
         return frame
 
 
@@ -57,7 +61,7 @@ async def test_real_webrtc_relay_audio_video_and_floor_switch():
     guest = hub.add_person(room, "Guest")
     room.host_id = room.presenter_id = host.id
     host.connected = guest.connected = True
-    host.mic = True
+    host.mic = host.camera = True
     store.add_room(room)
     hub.rooms[room.id] = room
     publisher = RTCPeerConnection(RTCConfiguration(iceServers=[]))
@@ -82,6 +86,19 @@ async def test_real_webrtc_relay_audio_video_and_floor_switch():
         assert frame.width == 640 and frame.height == 480
         audio = await asyncio.wait_for(received["audio"].recv(), 10)
         assert any(bytes(audio.planes[0]))
+        await hub.command(room, guest, {"action": "video_limit", "limit": 0})
+        for _ in range(15):
+            audio = await asyncio.wait_for(received["audio"].recv(), 3)
+        assert any(bytes(audio.planes[0]))
+        for _ in range(30):
+            try:
+                await asyncio.wait_for(received["video"].recv(), 0.3)
+            except asyncio.TimeoutError:
+                break
+        else:
+            pytest.fail("Video continued during audio-only mode")
+        await hub.command(room, guest, {"action": "video_limit", "limit": 1})
+        assert (await asyncio.wait_for(received["video"].recv(), 5)).width == 640
         room.set_presenter(host.id, guest.id)
         # Allow in-flight audio and the Opus decoder's transition tail to drain.
         quiet = False
@@ -96,6 +113,27 @@ async def test_real_webrtc_relay_audio_video_and_floor_switch():
         await publisher.close(); await subscriber.close()
         await hub.remove(room, host); await hub.remove(room, guest)
         store.db.close()
+
+
+def test_thirty_seats_and_video_priority(monkeypatch):
+    monkeypatch.delenv("MAX_PARTICIPANTS", raising=False)
+    store = Store(":memory:")
+    hub = Hub(store, SpeechService(""))
+    room = Room("r", "CODE", "Capacity", "free", "", False)
+    people = [hub.add_person(room, str(i)) for i in range(30)]
+    for person in people:
+        person.ready = person.camera = person.connected = True
+    for master in (False, True):
+        with pytest.raises(RuleError):
+            hub.add_person(room, "31", master=master)
+    room.presenter_id = people[-1].id
+    people[-2].mic = True
+    assert hub.route_media(room, people[0]) == [people[i].id for i in (-1, -2, 1, 2)]
+    people[0].video_limit = 1
+    assert hub.route_media(room, people[0]) == [room.presenter_id]
+    people[-1].video_paused = True
+    assert hub.route_media(room, people[0]) == [people[-2].id]
+    store.db.close()
 
 
 def test_minutes_do_not_promote_transcript_to_confirmed_decision():

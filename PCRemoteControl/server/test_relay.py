@@ -82,13 +82,13 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
         w.write(struct.pack('!I', len(data)) + data)
         await w.drain()
 
-    async def peer(self, role, password='jjh1234', id='test', verify=True, reset_limit=True, media=None, file_transfer=None):
+    async def peer(self, role, password='jjh1234', id='test', verify=True, reset_limit=True, media=None, file_transfer=None, clipboard=None):
         if reset_limit:
             self.relay.mail_times.clear()
             self.relay.last_mail = float('-inf')
         r, w = await asyncio.open_connection('127.0.0.1', self.port)
         self.writers.append(w)
-        await self.send(w, dict(type='hello', role=role, password=password, id=id, name='Test PC', media=media, file_transfer=file_transfer))
+        await self.send(w, dict(type='hello', role=role, password=password, id=id, name='Test PC', media=media, file_transfer=file_transfer, clipboard=clipboard))
         reply = await read_message(r, 2)
         if verify and reply['type'] == 'email_required':
             await self.send(w, dict(type='verify_email', code=self.codes[-1]))
@@ -171,6 +171,21 @@ class RelayTests(unittest.IsolatedAsyncioTestCase):
                            monitor='DISPLAY1', desktop_epoch='epoch')
             await self.send(hw, command)
             self.assertEqual(await read_message(tr), command)
+
+    async def test_clipboard_bidirectional_and_session_scoped(self):
+        caps = dict(file_transfer='chunks-v1', clipboard='text-png-v1')
+        tr, tw, _ = await self.peer('target', **caps)
+        hr, hw, _ = await self.peer('host', **caps)
+        await self.send(hw, dict(type='connect', id='test'))
+        pair = await read_message(hr)
+        self.assertEqual(pair['clipboard'], 'text-png-v1')
+        self.assertEqual((await read_message(tr))['clipboard'], pair['clipboard'])
+        for writer, reader, fmt in [(hw, tr, 'text'), (tw, hr, 'png')]:
+            packet = dict(type='clipboard', session=pair['file_session'], format=fmt, data='YWJj')
+            await self.send(writer, dict(packet, session='0' * 32))
+            await self.send(writer, dict(packet, format='file'))
+            await self.send(writer, packet)
+            self.assertEqual(await read_message(reader), packet)
 
     async def file_pair(self):
         tr, tw, _ = await self.peer('target', file_transfer='chunks-v1')

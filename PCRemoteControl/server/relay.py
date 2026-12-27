@@ -54,6 +54,7 @@ class Peer:
         self.media = None
         self.resume_token = None
         self.reconnect_attempts = 3
+        self.clipboard = None
         self.file_transfer = None
         self.file_session = None
 
@@ -129,6 +130,7 @@ class Relay:
                 return
             p.role = hello.get('role')
             p.media = hello.get('media')
+            p.clipboard = hello.get('clipboard')
             p.file_transfer = hello.get('file_transfer')
             if hello.get('type') != 'hello' or p.role not in ('target', 'host'):
                 raise ValueError('Invalid hello')
@@ -243,9 +245,10 @@ class Relay:
                     media = 'webrtc-v1' if p.media == t.media == 'webrtc-v1' else 'relay-jpeg'
                     attempts = min(p.reconnect_attempts, t.reconnect_attempts)
                     files = 'chunks-v1' if p.file_transfer == t.file_transfer == 'chunks-v1' else None
+                    clipboard = 'text-png-v1' if files and p.clipboard == t.clipboard == 'text-png-v1' else None
                     p.file_session = t.file_session = secrets.token_hex(16) if files else None
-                    await p.send({'type': 'paired', 'id': t.id, 'name': t.name, 'media': media, 'reconnect_attempts': attempts, 'file_transfer': files, 'file_session': p.file_session})
-                    await t.send({'type': 'paired', 'media': media, 'reconnect_attempts': attempts, 'file_transfer': files, 'file_session': p.file_session})
+                    await p.send({'type': 'paired', 'id': t.id, 'name': t.name, 'media': media, 'reconnect_attempts': attempts, 'file_transfer': files, 'file_session': p.file_session, 'clipboard': clipboard})
+                    await t.send({'type': 'paired', 'media': media, 'reconnect_attempts': attempts, 'file_transfer': files, 'file_session': p.file_session, 'clipboard': clipboard})
                 elif kind == 'disconnect':
                     await self.detach(p, 'requested')
                     await p.send({'type': 'ended', 'reason': 'requested'})
@@ -253,6 +256,15 @@ class Relay:
                     await p.other.send(m)
                 elif kind == 'input' and p.role == 'host' and p.other:
                     await p.other.send(m)
+                elif kind == 'clipboard' and p.other:
+                    if (not p.file_session or m.get('session') != p.file_session or
+                            not (p.clipboard == p.other.clipboard == 'text-png-v1')):
+                        continue
+                    data = m.get('data')
+                    if (m.get('format') not in ('text', 'png') or not isinstance(data, str)
+                            or not 0 < len(data) <= 6990508 or not data.isascii()):
+                        continue
+                    await p.other.send(dict(type='clipboard', session=p.file_session, format=m['format'], data=data))
                 elif kind == 'file' and p.other:
                     # File traffic is scoped to this authenticated pair and a fresh
                     # per-pair identity. Old packets cannot affect a resumed session.
@@ -292,7 +304,7 @@ class Relay:
                     await p.other.send(m)
                 else:
                     # Late frames/input after disconnect are harmless and discarded.
-                    if kind not in ('frame', 'input', 'file'):
+                    if kind not in ('frame', 'input', 'file', 'clipboard'):
                         raise ValueError('Unsupported operation')
         except asyncio.IncompleteReadError as exc:
             if exc.partial:

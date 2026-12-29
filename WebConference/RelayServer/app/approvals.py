@@ -26,8 +26,12 @@ def identity(name, contact):
     name, contact = name.strip(), contact.strip()
     if not name or len(name) > 40 or re.search(r"[\x00-\x1f\x7f]", name + contact):
         raise HTTPException(422, "이름과 연락처를 올바르게 입력하세요.")
-    if not (re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", contact) or
-            (re.fullmatch(r"\+?[0-9 ()-]{7,30}", contact) and len(re.sub(r"\D", "", contact)) >= 7)):
+    email, separator, phone = contact.partition(" / ")
+    if not separator and "@" not in email:
+        email, phone = "", email
+    if ((separator and not (email and phone)) or not (email or phone)
+            or (email and not re.fullmatch(r"[^\s@]+@[^\s@]+\.[^\s@]+", email))
+            or (phone and (not re.fullmatch(r"\+?[0-9 ()-]{7,30}", phone) or len(re.sub(r"\D", "", phone)) < 7))):
         raise HTTPException(422, "연락 가능한 이메일 주소 또는 전화번호를 입력하세요.")
     if len(contact) > 120:
         raise HTTPException(422, "연락처가 너무 깁니다.")
@@ -121,7 +125,7 @@ class ApprovalService:
         if not self.ready:
             raise HTTPException(503, "Master 이메일 발송 설정이 준비되지 않았습니다. 서버 관리자에게 문의하세요.")
         name, contact = identity(name, contact)
-        self.limit(ip, contact)
+        self.limit(ip, contact.partition(" / ")[0])
         rid, client, master = secrets.token_urlsafe(24), secrets.token_urlsafe(32), secrets.token_urlsafe(32)
         now = time.time()
         self.db.execute("INSERT INTO host_approvals VALUES (?,?,?,?,?,?,?,?)",

@@ -35,17 +35,26 @@
       <label for="server">중계 서버 주소</label>
       <div class="server-row"><input id="server" type="url" required placeholder="https://meet.example.com"><button id="check-server" type="button" class="subtle">연결 확인</button></div>
       <div id="server-state" class="help" role="status">서버 주소를 확인해 주세요.</div>
+      <div class="entry-tabs"><div class="segmented" role="tablist" aria-label="입장 방식"><button type="button" id="join-tab" class="active" role="tab" aria-selected="true">회의 참여</button><button type="button" id="create-tab" role="tab" aria-selected="false">새 회의 만들기</button></div></div>
+      <h3 id="host-heading" hidden>방장 정보</h3>
       <label for="name">내 이름</label><input id="name" maxlength="40" required placeholder="회의에서 사용할 이름">
+      <div id="approval-fields" hidden>
+        <label for="contact">이메일</label><input id="contact" type="email" maxlength="120" autocomplete="email" placeholder="name@example.com">
+        <label for="phone">전화번호</label><input id="phone" type="tel" maxlength="30" autocomplete="tel" placeholder="010-1234-5678">
+        <p class="help">이메일과 전화번호 중 하나 이상을 입력해 주세요. 인증을 요청하면 이름과 입력한 연락처가 Master(forlovesea@gmail.com)에게 전송됩니다.</p>
+        <div class="approval-row">
+          <p id="approval-status" class="approval-status" role="status"></p>
+          <button id="request-approval" type="button" hidden>이메일 인증</button>
+        </div>
+      </div>
       <div class="device-options">
         <label class="switch-row device-mic"><span><b>마이크</b><small>입장할 때 내 음성 전송</small></span><input id="pref-mic" type="checkbox"><span class="switch"></span></label>
         <label class="switch-row device-speaker"><span><b>스피커</b><small>입장할 때 상대방 음성 재생</small></span><input id="pref-speaker" type="checkbox"><span class="switch"></span></label>
         <label class="switch-row device-camera"><span><b>카메라</b><small>입장할 때 내 영상 전송</small></span><input id="pref-camera" type="checkbox"><span class="switch"></span></label>
       </div>
       <div class="privacy-note">마이크와 스피커는 기본 꺼짐입니다. 입장 후에도 변경할 수 있어요.</div>
-      <div class="entry-tabs"><div class="segmented" role="tablist" aria-label="입장 방식"><button type="button" id="join-tab" class="active" role="tab" aria-selected="true">회의 참여</button><button type="button" id="create-tab" role="tab" aria-selected="false">새 회의 만들기</button></div><button id="request-approval" type="button" class="subtle" hidden>이메일 인증</button></div>
       <div id="join-fields"><label for="code">방 접속 ID</label><input id="code" maxlength="32" placeholder="방장이 공유한 접속 ID" autocomplete="off"></div>
       <div id="create-fields" hidden>
-        <div id="approval-fields"><label for="contact">방장 연락처</label><input id="contact" type="text" maxlength="120" placeholder="이메일 주소 또는 전화번호" autocomplete="off"><p class="help">이메일 인증을 누르면 내 이름과 연락처가 Master(forlovesea@gmail.com)에게 전송됩니다.</p><p id="approval-status" class="approval-status" role="status"></p></div>
         <label for="title">회의 이름</label><input id="title" maxlength="80" placeholder="예: 제품팀 아이디어 회의">
         <label for="mode">회의 방식</label><select id="mode"><option value="meeting">회의 모드 · 한 사람씩 발표</option><option value="free">FREE Talk · 자유롭게 대화</option></select>
         <label class="checkbox-row"><input type="checkbox" id="pref-minutes">음성 인식으로 자동 회의록 작성</label>

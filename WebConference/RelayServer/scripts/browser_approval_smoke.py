@@ -41,10 +41,11 @@ def main():
             host.locator("#create-tab").click()
             host.locator("#title").fill("Master 승인 회의")
             host.locator("#contact").fill("host@example.com")
+            host.locator("#phone").fill("010-1234-5678")
             expect(host.locator("#enter")).to_be_disabled()
             host.locator("#request-approval").click()
             host.wait_for_function("state.approval?.status === 'pending'")
-            assert len(sent) == 1 and sent[0][:2] == ("승인 테스트 방장", "host@example.com")
+            assert len(sent) == 1 and sent[0][:2] == ("승인 테스트 방장", "host@example.com / 010-1234-5678")
             host.screenshot(path=str(output / "approval-pending.png"), full_page=True)
             # A reload retains the request in this tab, but not in unrelated tabs.
             host.reload()
@@ -54,7 +55,7 @@ def main():
             link = urlsplit(sent[0][2])
             master.goto(base + link.path + "#" + link.fragment)
             expect(master.locator("#request-name")).to_have_text("승인 테스트 방장")
-            expect(master.locator("#request-contact")).to_have_text("host@example.com")
+            expect(master.locator("#request-contact")).to_have_text("host@example.com / 010-1234-5678")
             assert "#" not in master.url
             expect(host.locator("#enter")).to_be_disabled()
             master.screenshot(path=str(output / "approval-master.png"), full_page=True)

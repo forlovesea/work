@@ -621,7 +621,7 @@ def create_app(db_path=None, speech=None, *, approval_required=True, approval_se
 
     @app.get("/")
     async def index():
-        return FileResponse(ROOT / "static" / "index.html")
+        return FileResponse(ROOT / "static" / "index.html", headers={"Cache-Control": "no-store"})
 
     return app
 

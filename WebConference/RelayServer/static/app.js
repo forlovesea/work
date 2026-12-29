@@ -151,7 +151,7 @@ function updateMinutesOption() {
 }
 function setCreate(value) {
   state.create = value; $("create-fields").hidden = !value; $("join-fields").hidden = value;
-  $("host-heading").hidden = !value;
+  if ($("host-heading")) $("host-heading").hidden = !value;
   $("create-tab").classList.toggle("active", value); $("join-tab").classList.toggle("active", !value);
   $("create-tab").setAttribute("aria-selected", String(value)); $("join-tab").setAttribute("aria-selected", String(!value));
   $("enter").firstChild.textContent = value ? "새 회의 시작하기 " : "회의 참여하기 ";
@@ -159,7 +159,7 @@ function setCreate(value) {
   updateApprovalControls();
 }
 function hostContact() {
-  return [$("contact").value.trim(), $("phone").value.trim()].filter(Boolean).join(" / ");
+  return [$("contact").value.trim(), $("phone")?.value.trim()].filter(Boolean).join(" / ");
 }
 function approvalMatches() {
   const a = state.approval;
@@ -172,8 +172,9 @@ function updateApprovalControls() {
   const required = state.config?.master_approval_required !== false && !masterValid();
   $("request-approval").hidden = !state.create || !required;
   $("approval-fields").hidden = !state.create || !required;
-  $("contact").disabled = $("phone").disabled = $("approval-fields").hidden;
-  $("contact").required = !$("phone").value.trim();
+  $("contact").disabled = $("approval-fields").hidden;
+  if ($("phone")) $("phone").disabled = $("approval-fields").hidden;
+  $("contact").required = !$("phone")?.value.trim();
   const status = approvalMatches() ? state.approval.status : null;
   $("request-approval").disabled = state.approvalSending || !state.config?.master_email_ready || ["pending", "approved"].includes(status);
   $("request-approval").textContent = state.approvalSending ? "전송 중…" : status === "pending" ? "승인 대기 중" : status === "approved" ? "인증완료" : "이메일 인증";
@@ -204,7 +205,7 @@ async function pollApproval() {
 }
 async function requestApproval() {
   if (state.approvalSending) return;
-  if (!$("name").reportValidity() || !$("contact").reportValidity() || !$("phone").reportValidity()) return;
+  if (!$("name").reportValidity() || !$("contact").reportValidity() || $("phone")?.reportValidity() === false) return;
   const name = $("name").value.trim(), contact = hostContact(), server = serverURL();
   state.approvalSending = true; updateApprovalControls();
   try {
@@ -739,7 +740,7 @@ $("camera-quality").onchange = safeAction(async () => {
 });
 $("join-form").onsubmit = enter;
 $("request-approval").onclick = safeAction(requestApproval);
-for (const id of ["name", "contact", "phone"]) $(id).addEventListener("input", resetApproval);
+for (const id of ["name", "contact", "phone"]) $(id)?.addEventListener("input", resetApproval);
 $("server").addEventListener("input", () => { state.config = null; clearMaster(); resetApproval(); });
 $("check-server").onclick = safeAction(checkServer);
 $("server").onchange = safeAction(checkServer);
@@ -776,9 +777,13 @@ $("server").value = saved.server || location.origin; $("name").value = saved.nam
 try {
   const a = JSON.parse(sessionStorage.getItem("moa-host-approval") || "null");
   if (a && a.server === $("server").value.replace(/\/$/, "") && a.expires_at * 1000 > Date.now()) {
-    state.approval = a; $("name").value = a.name; const [email, phone = ""] = a.contact.split(" / ");
-    $("contact").value = email.includes("@") ? email : "";
-    $("phone").value = email.includes("@") ? phone : email; pollApproval();
+    state.approval = a; $("name").value = a.name;
+    if ($("phone")) {
+      const [email, phone = ""] = a.contact.split(" / ");
+      $("contact").value = email.includes("@") ? email : "";
+      $("phone").value = email.includes("@") ? phone : email;
+    } else $("contact").value = a.contact;
+    pollApproval();
   }
 } catch (_) { /* No pending approval */ }
 setCreate(false); loadInvitation(); safeAction(checkServer)();

@@ -65,6 +65,22 @@ def main():
                 # Actual getStats + aiortc connection above; deterministic adaptation below.
                 page.evaluate("clearInterval(qualityTimer)")
                 page.wait_for_function('!qualityBusy')
+                mobile = browser.new_page(viewport={'width': 390, 'height': 844}, is_mobile=True)
+                mobile.goto(page.locator('#invite-link').input_value())
+                mobile.locator('#name').fill('Mobile')
+                mobile.locator('#pref-camera').check()
+                mobile.locator('#enter').click()
+                for client in (page, mobile):
+                    client.wait_for_function('state.room?.participants.length === 2 && state.streams.size === 1')
+                    client.evaluate('''() => {
+                      window.remoteVideo = [...document.querySelectorAll('#grid video')].find(video => video.srcObject !== state.local);
+                      updateRoom({...state.room, videos: []});
+                    }''')
+                    assert client.evaluate('remoteVideo.hidden')
+                    client.evaluate('updateRoom({...state.room, videos: undefined})')
+                    client.wait_for_function('!remoteVideo.hidden && remoteVideo.videoWidth > 0 && remoteVideo.currentTime > 0')
+                mobile.close()
+                page.wait_for_function('state.room.participants.length === 1')
                 page.evaluate("qualitySampler.read=async()=>({level:5,outgoing:3000000})")
                 page.evaluate('async()=>{for(let i=0;i<10;i++) await sampleQuality()}')
                 for selection, height, bitrate in [('low',360,350000),('high',720,1500000),('full',1080,2500000)]:

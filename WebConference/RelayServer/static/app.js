@@ -97,7 +97,8 @@ async function sampleQuality() {
     if (qualityMode === "auto") autoProfile.update(samples[0], smallRoom && level === 5 && limit === 4 && !state.shareTrack);
     if (limit !== reportedLimit || qualityApplied !== cameraProfile()) await applyCameraQuality();
     if (generation !== qualityGeneration || limit === reportedLimit) return;
-    await rpc("video_limit", { limit });
+    if (Array.isArray(state.room?.videos)) await rpc("video_limit", { limit });
+    else { renderTiles(); renderFocus(); }
     if (generation !== qualityGeneration) return;
     if (!limit) $("audio-only-notice").hidden = false;
     else if (!reportedLimit) {
@@ -440,9 +441,9 @@ async function subscribe(person) {
   const pc = new RTCPeerConnection({ iceServers: state.session.ice_servers });
   state.peers.set(person.id, pc);
   pc.addTransceiver("audio", { direction: "recvonly" }); pc.addTransceiver("video", { direction: "recvonly" });
-  const stream = new MediaStream(); state.streams.set(person.id, stream);
   pc.ontrack = (event) => {
-    stream.addTrack(event.track);
+    if (state.peers.get(person.id) !== pc) return;
+    if (event.track.kind === "video") state.streams.set(person.id, new MediaStream([event.track]));
     if (event.track.kind === "audio") {
       let audio = document.getElementById(`audio-${person.id}`);
       if (!audio) { audio = document.createElement("audio"); audio.id = `audio-${person.id}`; audio.autoplay = true; $("remote-audio").append(audio); }
@@ -525,7 +526,8 @@ function renderPeople() {
 function streamFor(pid) { return pid === state.session?.participant_id ? state.local : state.streams.get(pid); }
 function videoVisible(person) {
   if (person.id === state.session.participant_id) return person.camera || person.sharing;
-  return state.room.videos?.includes(person.id);
+  if (Array.isArray(state.room.videos)) return state.room.videos.includes(person.id);
+  return videoPolicy.limit > 0 && (person.camera || person.sharing);
 }
 function renderTiles() {
   if (!state.room) return;
@@ -542,9 +544,11 @@ function renderTiles() {
       tile.append(video, avatar, label, status); $("grid").append(tile);
     }
     const video = tile.querySelector("video"), stream = streamFor(person.id);
-    if (stream && video.srcObject !== stream) video.srcObject = stream;
     const visible = videoVisible(person) && !!stream?.getVideoTracks().length;
+    const resume = visible && (video.hidden || video.srcObject !== stream);
+    if (video.srcObject !== (stream || null)) video.srcObject = stream || null;
     video.hidden = !visible; tile.querySelector(".avatar").hidden = visible; tile.querySelector(".avatar").textContent = person.name.slice(0, 1);
+    if (resume) video.play().catch(() => {});
     tile.querySelector(".tile-label").textContent = person.name + (person.id === state.session.participant_id ? " (나)" : "");
     tile.querySelector(".tile-status").textContent = person.can_speak ? "음성 켜짐" : "음성 꺼짐";
     tile.classList.toggle("speaking", person.can_speak); tile.classList.toggle("sharing", person.sharing);

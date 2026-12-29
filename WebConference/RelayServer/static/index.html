@@ -4,7 +4,7 @@
   <meta charset="UTF-8"><meta name="viewport" content="width=device-width, initial-scale=1">
   <meta name="theme-color" content="#f5f7fb">
   <title>모아 · 함께 이야기하는 공간</title>
-  <link rel="stylesheet" href="/static/styles.css?v=20261229-3">
+  <link rel="stylesheet" href="/static/styles.css?v=20261229-4">
   <script src="/static/media-quality.js?v=20261229-2" defer></script>
   <script src="/static/app.js?v=20261229-2" defer></script>
 </head>
@@ -39,8 +39,10 @@
       <h3 id="host-heading" hidden>방장 정보</h3>
       <label for="name">내 이름</label><input id="name" maxlength="40" required placeholder="회의에서 사용할 이름">
       <div id="approval-fields" hidden>
-        <label for="contact">이메일</label><input id="contact" type="email" maxlength="120" autocomplete="email" placeholder="name@example.com">
-        <label for="phone">전화번호</label><input id="phone" type="tel" maxlength="30" autocomplete="tel" placeholder="010-1234-5678">
+        <div class="host-contacts">
+          <label for="phone">전화번호</label><input id="phone" type="tel" maxlength="30" autocomplete="tel" placeholder="010-1234-5678">
+          <label for="contact">이메일</label><input id="contact" type="email" maxlength="120" autocomplete="email" placeholder="name@example.com">
+        </div>
         <p class="help">이메일과 전화번호 중 하나 이상을 입력해 주세요. 인증을 요청하면 이름과 입력한 연락처가 Master(forlovesea@gmail.com)에게 전송됩니다.</p>
         <div class="approval-row">
           <p id="approval-status" class="approval-status" role="status"></p>

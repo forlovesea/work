@@ -22,6 +22,9 @@
 .minutes-export{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;max-width:540px}.minutes-export select{width:auto;padding:8px;font-size:13px}.format-label{font-size:12px}.summary-option{display:flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap}.minutes-export small{flex-basis:100%;text-align:right;color:var(--muted);font-size:11px}@media(max-width:780px){.room-header{flex-wrap:wrap}.room-actions{width:100%;align-items:flex-start}.minutes-export{justify-content:flex-start;max-width:100%}.minutes-export small{text-align:left}}
 .entry-tabs{margin-top:20px}
 #host-heading{font-size:16px;margin:20px 0 0}
+.host-contacts{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:10px 14px;margin-top:16px}
+.host-contacts label{margin:0}
+.host-contacts input{min-width:0}
 .approval-row{display:flex;align-items:center;gap:10px;margin-top:12px;padding:6px 6px 6px 12px;background:#edf2ff;border-radius:9px}
 .approval-row .approval-status{flex:1;min-width:0;margin:0;padding:0;background:transparent;word-break:keep-all;overflow-wrap:anywhere}
 #request-approval{flex:none;background:#cbf2dd;color:#115a3d;border:1px solid #92d9b6;border-radius:7px;padding:8px 10px;font-size:13px;font-weight:700;white-space:nowrap}

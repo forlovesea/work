@@ -20,6 +20,7 @@ function videoSender() {
 }
 function cameraProfile() {
   if (videoPolicy.limit < 4 || state.room?.participants.length > 8) return "low";
+  if (qualityMode === "auto" && state.room?.participants.length >= 3) return "low";
   return qualityMode === "auto" ? autoProfile.current : qualityMode;
 }
 function renderCameraQuality() {
@@ -421,6 +422,7 @@ async function iceComplete(pc) {
 }
 async function negotiate(pc, action, extra = {}) {
   await pc.setLocalDescription(await pc.createOffer()); await iceComplete(pc);
+  if (pc.signalingState === "closed") return;
   const answer = await rpc(action, { sdp: pc.localDescription.sdp, ...extra });
   await pc.setRemoteDescription(answer);
 }
@@ -442,7 +444,17 @@ async function publish() {
   startQualityMonitor();
   await applyCameraQuality();
 }
-async function subscribe(person) {
+const retryTimers = new Map();
+function dropPeer(id) {
+  clearTimeout(retryTimers.get(id));
+  retryTimers.delete(id);
+  const pc = state.peers.get(id);
+  state.peers.delete(id);
+  pc?.close();
+  state.streams.delete(id);
+  document.getElementById(`audio-${id}`)?.remove();
+}
+async function subscribe(person, attempt = 0) {
   if (state.peers.has(person.id) || person.id === state.session?.participant_id || !person.ready) return;
   const pc = new RTCPeerConnection({ iceServers: state.session.ice_servers });
   state.peers.set(person.id, pc);
@@ -458,9 +470,31 @@ async function subscribe(person) {
     }
     renderTiles(); renderFocus();
   };
-  pc.onconnectionstatechange = () => { if (pc.connectionState === "failed") toast(`${person.name} 님의 영상 연결에 실패했습니다. 다시 입장해 주세요.`); };
+  const retry = () => {
+    if (state.leaving || state.peers.get(person.id) !== pc || retryTimers.has(person.id)) return;
+    if (attempt >= 3) {
+      toast(`${person.name} 님의 미디어 연결 실패 · 네트워크를 확인하고 다시 입장해 주세요.`);
+      return;
+    }
+    const delay = pc.connectionState === "disconnected" ? 8000 : 1500 * 2 ** attempt;
+    retryTimers.set(person.id, setTimeout(() => {
+      if (state.peers.get(person.id) !== pc || state.leaving) return;
+      const current = state.room?.participants.find(member => member.id === person.id);
+      dropPeer(person.id);
+      renderTiles(); renderFocus();
+      if (current?.ready && state.ws?.readyState === WebSocket.OPEN) subscribe(current, attempt + 1);
+    }, delay));
+  };
+  pc.onconnectionstatechange = () => {
+    if (state.peers.get(person.id) !== pc) return;
+    if (pc.connectionState === "connected") {
+      clearTimeout(retryTimers.get(person.id));
+      retryTimers.delete(person.id);
+      attempt = 0;
+    } else if (["failed", "disconnected"].includes(pc.connectionState)) retry();
+  };
   try { await negotiate(pc, "subscribe", { target: person.id }); }
-  catch (e) { pc.close(); state.peers.delete(person.id); if (state.room?.participants.some(p => p.id === person.id) && !state.leaving) toast(e.message); }
+  catch { pc.close(); retry(); }
 }
 async function enter(event) {
   event.preventDefault(); if (state.busy) return;
@@ -492,6 +526,7 @@ function isPresenter() { return state.room?.presenter_id === state.session?.part
 function updateRoom(room) {
   const previousPresenter = state.room?.presenter_id;
   state.room = room;
+  if (state.publisher && qualityApplied !== cameraProfile()) applyCameraQuality().catch(() => {});
   $("room-title").textContent = room.title; $("mode-badge").textContent = room.mode === "free" ? "FREE TALK" : "회의 모드";
   $("room-code").textContent = room.code.match(/.{1,4}/g).join("-");
   renderInvitation();
@@ -509,7 +544,7 @@ function updateRoom(room) {
   $("record-label").textContent = room.minutes_enabled ? "● 음성 인식 기록 중" : "자동 기록 꺼짐";
   $("record-label").parentElement.classList.toggle("recording", room.minutes_enabled);
   updateSpeechStatus(state.speechPending || 0);
-  for (const [pid, pc] of state.peers) if (!room.participants.some(p => p.id === pid)) { pc.close(); state.peers.delete(pid); state.streams.delete(pid); document.getElementById(`audio-${pid}`)?.remove(); }
+  for (const pid of state.peers.keys()) if (!room.participants.some(p => p.id === pid && p.ready)) dropPeer(pid);
   renderPeople(); renderTiles(); renderFocus(); updateControls();
   for (const person of room.participants) subscribe(person);
   if (previousPresenter && previousPresenter !== room.presenter_id) redrawBoard();
@@ -574,7 +609,18 @@ function setView(view) {
   state.view = view; $("grid").hidden = view !== "grid"; $("focus").hidden = view !== "focus"; $("board-view").hidden = view !== "board";
   document.querySelectorAll("[data-view]").forEach(button => { button.classList.toggle("active", button.dataset.view === view); button.setAttribute("aria-selected", String(button.dataset.view === view)); });
   if (view === "board") redrawBoard(); if (view === "focus") renderFocus();
+  resumeVideos();
 }
+function resumeVideos() {
+  if (!state.room || state.leaving || document.hidden) return;
+  for (const video of document.querySelectorAll("#grid video, #focus-video")) {
+    if (video.srcObject && video.paused && !video.closest("[hidden]")) video.play().catch(() => {});
+  }
+}
+document.addEventListener("visibilitychange", () => {
+  resumeVideos();
+  if (!document.hidden && state.speaker && !state.leaving) playRemoteAudio();
+});
 function updateControls() {
   for (const [id, value, label] of [["toggle-mic", state.mic, "마이크"], ["toggle-speaker", state.speaker, "스피커"], ["toggle-camera", state.camera, "카메라"]]) {
     $(id).classList.toggle("on", value); $(id).setAttribute("aria-pressed", String(value));
@@ -606,11 +652,19 @@ async function toggleCamera() {
   state.camera = enabled; await rpc("devices", { camera: enabled }); renderTiles(); renderFocus(); updateControls();
   await applyCameraQuality();
 }
+function playRemoteAudio() {
+  for (const audio of $("remote-audio").children) audio.play().catch(error => {
+    if (state.speaker && error.name === "NotAllowedError") toast("일부 음성 재생이 차단됐습니다. 스피커를 껐다 켜 주세요.");
+  });
+}
 async function toggleSpeaker() {
   state.speaker = !state.speaker;
-  await state.audioContext?.resume();
-  for (const audio of $("remote-audio").children) { audio.muted = !state.speaker; if (state.speaker) await audio.play(); }
+  for (const audio of $("remote-audio").children) audio.muted = !state.speaker;
   updateControls();
+  if (state.speaker) {
+    playRemoteAudio();
+    await state.audioContext?.resume();
+  }
 }
 async function share() {
   if (state.shareTrack) return stopShare();
@@ -718,7 +772,7 @@ async function leave() {
   resetQualityMonitor(); qualityMode = "auto"; $("camera-quality").value = "auto";
   state.ws?.close(); state.ws = null;
   state.publisher?.close(); state.publisher = null;
-  for (const pc of state.peers.values()) pc.close(); state.peers.clear(); state.streams.clear();
+  for (const pid of state.peers.keys()) dropPeer(pid);
   for (const key of ["micTrack", "cameraTrack", "shareTrack", "silentTrack", "blankTrack"]) { if (state[key]) { state[key].onended = null; state[key].stop(); state[key] = null; } }
   clearInterval(state.canvasTimer); await state.audioContext?.close().catch(() => {}); state.audioContext = null;
   state.local = null; state.session = null; state.room = null; state.entries = []; state.strokes = [];

@@ -59,16 +59,17 @@ window.MoaQuality = (() => {
   class VideoPolicy {
     constructor() { this.limit = 4; this.bad = 0; this.good = 0; }
     update(level, outgoing, smallRoom = false) {
+      const lowBandwidth = finite(outgoing) && outgoing < (smallRoom ? 220000 : 600000);
       const poor = (level > 0 && level <= 2) || (finite(outgoing) && outgoing < 220000);
       this.bad = poor ? this.bad + 1 : 0;
       // A paused video sender may retain its last bandwidth estimate. Probe with one stream.
-      const healthy = level >= 4 && (!this.limit || !finite(outgoing) || outgoing >= 600000);
+      const healthy = level >= (smallRoom && this.limit ? 3 : 4) && (!this.limit || !lowBandwidth);
       this.good = healthy && (!this.limit || !poor) ? this.good + 1 : 0;
       if (this.good >= 5) {
         this.limit = this.limit ? 4 : 1;
         this.good = this.bad = 0;
       } else if (this.bad >= 2 || level === 1) this.limit = 0;
-      else if (this.limit && (poor || (level === 3 && !smallRoom) || (finite(outgoing) && outgoing < 600000))) this.limit = 1;
+      else if (this.limit && (poor || (level === 3 && !smallRoom) || lowBandwidth)) this.limit = 1;
       return this.limit;
     }
   }

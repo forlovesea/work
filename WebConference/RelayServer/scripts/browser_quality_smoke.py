@@ -79,8 +79,55 @@ def main():
                     assert client.evaluate('remoteVideo.hidden')
                     client.evaluate('updateRoom({...state.room, videos: undefined})')
                     client.wait_for_function('!remoteVideo.hidden && remoteVideo.videoWidth > 0 && remoteVideo.currentTime > 0')
-                mobile.close()
+                clients = [page, mobile]
+                for label, width in [('Desktop2', 1280), ('Mobile2', 375)]:
+                    guest = browser.new_page(viewport={'width': width, 'height': 844}, is_mobile=width < 500)
+                    guest.on('pageerror', lambda error: errors.append(str(error)))
+                    guest.goto(page.locator('#invite-link').input_value())
+                    guest.locator('#name').fill(label)
+                    guest.locator('#pref-camera').check()
+                    if label == 'Mobile2':
+                        guest.evaluate('''() => {
+                          const original = rpc;
+                          window.failOnce = true;
+                          rpc = async (action, ...args) => {
+                            if (action === "subscribe" && window.failOnce) {
+                              window.failOnce = false;
+                              throw new Error("Interrupted subscription");
+                            }
+                            return original(action, ...args);
+                          };
+                        }''')
+                    guest.locator('#enter').click()
+                    clients.append(guest)
+                for client in clients:
+                    client.wait_for_function('state.room?.participants.length === 4 && state.publisher?.connectionState === "connected"')
+                    client.evaluate('clearInterval(qualityTimer)')
+                    client.wait_for_function('!qualityBusy')
+                    client.evaluate('''async () => {
+                      qualitySampler.read = async () => ({level:5, outgoing:350000});
+                      for (let sample = 0; sample < 10; sample++) await sampleQuality();
+                    }''')
+                for client in clients:
+                    client.wait_for_function('''state.peers.size === 3 && state.streams.size === 3 &&
+                      [...state.peers.values()].every(pc => pc.connectionState === "connected") &&
+                      [...document.querySelectorAll("#grid video:not([hidden])")].filter(video =>
+                        video.videoWidth && video.currentTime > 0 && !video.paused).length === 4''', timeout=45000)
+                assert clients[-1].evaluate('!window.failOnce && retryTimers.size === 0')
+                mobile.evaluate('''() => {
+                  document.querySelectorAll("#grid video").forEach(video => video.pause());
+                  document.dispatchEvent(new Event("visibilitychange"));
+                }''')
+                mobile.wait_for_function('[...document.querySelectorAll("#grid video")].every(video => !video.paused)')
+                mobile.locator('#toggle-speaker').click()
+                mobile.wait_for_function('state.speaker && !document.querySelector("#toggle-speaker").disabled')
+                mobile.locator('#toggle-speaker').click()
+                assert mobile.evaluate('[...document.querySelectorAll("#remote-audio audio")].every(audio => audio.muted)')
+                for client in reversed(clients[1:]):
+                    client.close()
                 page.wait_for_function('state.room.participants.length === 1')
+                assert page.evaluate('!state.peers.size && !state.streams.size && !retryTimers.size')
+                print('PASS: 2 desktop + 2 mobile layouts, 12 remote videos, retry, resume, speaker, cleanup')
                 page.evaluate("qualitySampler.read=async()=>({level:5,outgoing:3000000})")
                 page.evaluate('async()=>{for(let i=0;i<10;i++) await sampleQuality()}')
                 for selection, height, bitrate in [('low',360,350000),('high',720,1500000),('full',1080,2500000)]:

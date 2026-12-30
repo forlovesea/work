@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import asyncio
+import ipaddress
 import json
 import logging
 import os
@@ -29,6 +30,50 @@ from .master_auth import MasterAuth
 
 log = logging.getLogger(__name__)
 ROOT = Path(__file__).resolve().parent.parent
+media_log = logging.getLogger("uvicorn.error.media")
+
+
+def candidate_summary(sdp):
+    counts = {"public": 0, "local": 0, "hostname": 0, "srflx": 0, "relay": 0}
+    for line in sdp.splitlines():
+        if not line.startswith("a=candidate:"):
+            continue
+        fields = line.split()
+        if len(fields) < 8 or fields[6] != "typ":
+            continue
+        if fields[7] in ("srflx", "relay"):
+            counts[fields[7]] += 1
+        elif fields[7] == "host":
+            try:
+                address = ipaddress.ip_address(fields[4])
+            except ValueError:
+                counts["hostname"] += 1
+            else:
+                counts["public" if address.is_global else "local"] += 1
+    return ",".join(f"{kind}:{count}" for kind, count in counts.items())
+
+
+def monitor_media(pc, direction, offer):
+    tag = f"moa-media {direction} {secrets.token_hex(4)}"
+    media_log.info("%s offer=%s", tag, candidate_summary(offer))
+
+    @pc.on("icegatheringstatechange")
+    def gathered():
+        if pc.iceGatheringState == "complete":
+            media_log.info("%s gathering=complete", tag)
+
+    @pc.on("connectionstatechange")
+    @pc.on("iceconnectionstatechange")
+    def changed():
+        if pc.connectionState in ("connected", "closed", "failed"):
+            timeout.cancel()
+        transports = {item.receiver.transport for item in pc.getTransceivers()}
+        states = sorted({transport.state for transport in transports})
+        media_log.info("%s ice=%s dtls=%s pc=%s", tag, pc.iceConnectionState,
+                       ",".join(states) or "none", pc.connectionState)
+
+    timeout = asyncio.get_running_loop().call_later(20, changed)
+    return tag
 
 
 class CreateRoom(BaseModel):
@@ -150,6 +195,7 @@ class Hub:
             raise RuleError("이미 미디어가 연결되어 있습니다. 다시 입장하세요.")
         pc = RTCPeerConnection(self.rtc_config())
         p.publisher = pc
+        tag = monitor_media(pc, "publish", sdp)
 
         @pc.on("track")
         def track_received(track):
@@ -173,6 +219,7 @@ class Hub:
         try:
             await pc.setRemoteDescription(RTCSessionDescription(sdp=sdp, type="offer"))
             await pc.setLocalDescription(await pc.createAnswer())
+            media_log.info("%s answer=%s", tag, candidate_summary(pc.localDescription.sdp))
             p.ready = True
             await self.state(room)
             return {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type}
@@ -190,12 +237,14 @@ class Hub:
             await old.close()
         pc = RTCPeerConnection(self.rtc_config())
         p.subscriptions[target_id] = pc
+        tag = monitor_media(pc, "subscribe", sdp)
         try:
             await pc.setRemoteDescription(RTCSessionDescription(sdp=sdp, type="offer"))
             for source in target.tracks.values():
                 pc.addTrack(SubscriptionTrack(self.relay, source))
             self.route_media(room, p)
             await pc.setLocalDescription(await pc.createAnswer())
+            media_log.info("%s answer=%s", tag, candidate_summary(pc.localDescription.sdp))
             return {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type}
         except Exception:
             p.subscriptions.pop(target_id, None)

@@ -9,8 +9,19 @@ from aiortc import AudioStreamTrack, RTCConfiguration, RTCPeerConnection, RTCSes
 from av import AudioFrame
 
 from app.domain import Participant, Room, RuleError, Store, minutes_markdown
-from app.main import Hub
+from app.main import Hub, candidate_summary
 from app.media import AudioGate, SpeechService
+
+
+def test_media_summary_excludes_addresses_and_credentials():
+    summary = candidate_summary(
+        "a=ice-pwd:private-secret\r\n"
+        "a=candidate:1 1 udp 1 8.8.8.8 5000 typ host\r\n"
+        "a=candidate:2 1 udp 1 192.168.0.1 5001 typ host\r\n"
+        "a=candidate:3 1 udp 1 private.local 5002 typ host\r\n"
+        "a=candidate:4 1 udp 1 192.0.2.1 5003 typ relay\r\n"
+    )
+    assert summary == "public:1,local:1,hostname:1,srflx:0,relay:1"
 
 
 def test_model_failure_reports_low_windows_commit(monkeypatch, tmp_path):

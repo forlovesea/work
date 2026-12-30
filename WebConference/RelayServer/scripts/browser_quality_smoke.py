@@ -134,7 +134,12 @@ def main():
                 assert mobile.evaluate('[...document.querySelectorAll("#remote-audio audio")].every(audio => audio.muted)')
                 for client in reversed(clients[1:]):
                     client.close()
+                    if client is clients[-1]:
+                        for remaining in clients[:-1]:
+                            expect(remaining.locator('#departure-notices')).to_have_text('Mobile2 님이 회의에서 나갔습니다.')
                 page.wait_for_function('state.room.participants.length === 1')
+                expect(page.locator('#departure-notices > div')).to_have_count(3)
+                expect(page.locator('#departure-notices > div')).to_have_count(0, timeout=5000)
                 assert page.evaluate('!state.peers.size && !state.streams.size && !retryTimers.size')
                 print('PASS: 2 desktop + 2 mobile layouts, 12 remote videos, retry, resume, speaker, cleanup')
                 page.evaluate("qualitySampler.read=async()=>({level:5,outgoing:3000000})")

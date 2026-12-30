@@ -20,6 +20,8 @@
 .controls :is(.device-mic,.device-speaker,.device-camera).on{background:var(--device-active);border-color:var(--device-ink);box-shadow:inset 0 0 0 1px var(--device-ink)}
 .controls :is(.device-mic,.device-speaker,.device-camera):focus-visible{outline-color:var(--device-ink)}
 .minutes-export{display:flex;align-items:center;justify-content:flex-end;gap:8px;flex-wrap:wrap;max-width:540px}.minutes-export select{width:auto;padding:8px;font-size:13px}.format-label{font-size:12px}.summary-option{display:flex;align-items:center;gap:6px;font-size:12px;white-space:nowrap}.minutes-export small{flex-basis:100%;text-align:right;color:var(--muted);font-size:11px}@media(max-width:780px){.room-header{flex-wrap:wrap}.room-actions{width:100%;align-items:flex-start}.minutes-export{justify-content:flex-start;max-width:100%}.minutes-export small{text-align:left}}
+.workspace #departure-notices{position:fixed;top:calc(18px + env(safe-area-inset-top,0px));left:50%;transform:translateX(-50%);z-index:110;display:flex;flex-direction:column;align-items:center;gap:6px;width:min(420px,90vw);pointer-events:none}
+#departure-notices>div{background:#263347;color:white;padding:12px 18px;border-radius:12px;box-shadow:0 6px 24px #0002;max-width:100%;overflow-wrap:anywhere;text-align:center;font-size:14px;line-height:1.5}
 .entry-tabs{margin-top:20px}
 #host-heading{font-size:16px;margin:20px 0 0}
 .host-contacts{display:grid;grid-template-columns:max-content minmax(0,1fr);align-items:center;gap:10px 14px;margin-top:16px}

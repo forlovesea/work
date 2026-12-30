@@ -564,6 +564,17 @@ function isHost() { return state.room?.host_id === state.session?.participant_id
 function isPresenter() { return state.room?.presenter_id === state.session?.participant_id; }
 function updateRoom(room) {
   const previousPresenter = state.room?.presenter_id;
+  const notices = $("departure-notices");
+  if (notices && !state.leaving && state.room?.id === room.id) {
+    const present = new Set(room.participants.map(person => person.id));
+    for (const person of state.room.participants) {
+      if (present.has(person.id) || person.id === state.session?.participant_id) continue;
+      const notice = document.createElement("div");
+      notice.textContent = `${person.name} 님이 회의에서 나갔습니다.`;
+      notices.append(notice);
+      setTimeout(() => notice.remove(), 3500);
+    }
+  }
   state.room = room;
   if (state.publisher && qualityApplied !== cameraProfile()) applyCameraQuality().catch(() => {});
   $("room-title").textContent = room.title; $("mode-badge").textContent = room.mode === "free" ? "FREE TALK" : "회의 모드";
@@ -807,6 +818,7 @@ async function downloadMinutes() {
   } finally { button.disabled = false; button.textContent = "↓ 회의록 저장"; }
 }
 async function leave() {
+  $("departure-notices")?.replaceChildren();
   state.leaving = true; drawing = null; clearInterval(drawingTimer);
   resetQualityMonitor(); qualityMode = "auto"; $("camera-quality").value = "auto";
   state.ws?.close(); state.ws = null;

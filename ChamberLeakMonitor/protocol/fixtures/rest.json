@@ -1,0 +1,42 @@
+[
+  {
+    "v": 1,
+    "revision": 1,
+    "data": {
+      "v": 1,
+      "device_id": "CHAMBER_01",
+      "session_id": "cfe35d12-abd3-4a76-a993-64bd274286aa",
+      "ts": "2026-12-30T01:30:15Z",
+      "state_seq": 108,
+      "sensors": {
+        "S1": {
+          "state": "DRY",
+          "raw": 1
+        },
+        "S2": {
+          "state": "WET",
+          "raw": 0
+        }
+      },
+      "sensor_link": "ONLINE",
+      "power": {
+        "output": "ON",
+        "watts": 45.2,
+        "quality": "VALID",
+        "meter_quality": "VALID",
+        "meter_observed_at": "2026-12-30T01:30:14Z",
+        "last_watts": 45.2
+      },
+      "camera": {
+        "state": "ONLINE",
+        "fps": 15
+      },
+      "mode": "hardware",
+      "capabilities": {
+        "real_power_enabled": false,
+        "allow_remote_on": false,
+        "power_meter": true
+      }
+    }
+  }
+]

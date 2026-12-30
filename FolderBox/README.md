@@ -1,6 +1,6 @@
-﻿# FolderBox
+# FolderBox
 
-Windows 10/11 x64용입니다. dist 폴더의 FolderBox_v2.1.1.exe만 복사해 실행하세요. 첫 실행 시 포함된 .NET 8 구성 요소 일부가 사용자 임시 경로에 풀립니다.
+Windows 10/11 x64용입니다. dist 폴더의 FolderBox_v2.1.3.exe만 복사해 실행하세요. 첫 실행 시 포함된 .NET 8 구성 요소 일부가 사용자 임시 경로에 풀립니다.
 
 ## 탐색기 아이콘
 
@@ -57,4 +57,4 @@ Windows 10/11 x64용입니다. dist 폴더의 FolderBox_v2.1.1.exe만 복사해 
 
 AES-256-GCM과 PBKDF2-SHA256을 사용합니다. 관리자 답변으로 RSA 복구 키를 열 수 있으므로 정보를 아는 사람도 복원할 수 있습니다. 전화번호의 하이픈은 무시합니다. 오답 제한은 현재 Windows 계정의 레지스트리와 로컬 날짜를 사용하며 다른 계정, 시계 변경 등으로 우회 가능합니다. recovery.bin을 교체하면 이전 파일의 관리자 복구에 영향을 주므로 보관하세요.
 
-.NET 8 SDK에서 `dotnet publish -c Release -o dist`로 빌드합니다. 자체 검사는 BOX_ANSWER 환경 변수에 다섯 답변을 |로 연결해 설정한 뒤 `FolderBox_v2.1.1.exe --test`로 실행합니다. 전화번호는 숫자만 입력합니다. 성공 종료 코드는 0입니다.
+.NET 8 SDK에서 `dotnet publish -c Release -o dist`로 빌드합니다. 자체 검사는 BOX_ANSWER 환경 변수에 다섯 답변을 |로 연결해 설정한 뒤 `FolderBox_v2.1.3.exe --test`로 실행합니다. 전화번호는 숫자만 입력합니다. 성공 종료 코드는 0입니다.

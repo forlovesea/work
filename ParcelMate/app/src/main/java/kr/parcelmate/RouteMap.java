@@ -11,6 +11,7 @@ import static kr.parcelmate.Routes.*;
 
 public class RouteMap extends View{
     final MainActivity owner;
+    final MapPosition position;
     final Store s;
     final Paint paint=new Paint(Paint.ANTI_ALIAS_FLAG|Paint.FILTER_BITMAP_FLAG);
     final float dp;
@@ -29,14 +30,18 @@ public class RouteMap extends View{
     float acc=1;
     final LinkedHashMap<String,List<Box>> stops=new LinkedHashMap<>();
     Box target;
+    DeliveryPins parcels;
     boolean overview=true;
     int drawnTiles;
     String stopKey(Box b){return b.group+"|"+b.lat+"|"+b.lon+"|"+KoreanAddress.building(b.address);}
     void focusStop(Box b){
-        target=b;cx=mx(b.lon);cy=my(b.lat);z=18;overview=false;init=true;invalidate();
+        target=b;
+        if(parcels!=null)parcels.update();
+        cx=mx(b.lon);cy=my(b.lat);z=18;overview=false;init=true;invalidate();
     }
     RouteMap(MainActivity a,Store state,boolean pick,double x,double y){
         super(a);owner=a;s=state;picker=pick;px=x;py=y;dp=getResources().getDisplayMetrics().density;
+        position=pick?null:new MapPosition(this);
         groups=groups(s.boxes.values());
         if(!pick){
             ArrayList<Box> order=new ArrayList<>(s.boxes.values());
@@ -48,10 +53,11 @@ public class RouteMap extends View{
         gestures=new GestureDetector(a,new GestureDetector.SimpleOnGestureListener(){
             public boolean onDown(MotionEvent e){return true;}
             public boolean onScroll(MotionEvent a,MotionEvent b,float dx,float dy){
-                if(b.getPointerCount()==1){cx+=dx/world();cy=Math.max(0,Math.min(1,cy+dy/world()));invalidate();}return true;
+                if(b.getPointerCount()==1){overview=false;cx+=dx/world();cy=Math.max(0,Math.min(1,cy+dy/world()));invalidate();}return true;
             }
             public boolean onSingleTapConfirmed(MotionEvent e){
                 if(picker){px=lat(cy+(e.getY()-getHeight()/2.)/world());py=(cx+(e.getX()-getWidth()/2.)/world())*360-180;invalidate();}
+                else if(parcels!=null&&parcels.visible)parcels.tap(e.getX(),e.getY());
                 else for(Map.Entry<RectF,String> h:hits.entrySet())if(h.getKey().contains(e.getX(),e.getY())){if(!h.getValue().isEmpty())owner.detail(h.getValue());break;}
                 return true;
             }
@@ -84,7 +90,18 @@ public class RouteMap extends View{
         cx=(l+r)/2;cy=(t+b)/2;z=18;
         while(z>3&&((r-l)*world()>getWidth()-110*dp||(b-t)*world()>getHeight()-130*dp))z--;
     }
-    protected void onDetachedFromWindow(){exec.shutdownNow();super.onDetachedFromWindow();}
+    @Override protected void onSizeChanged(int w,int h,int oldW,int oldH){
+        super.onSizeChanged(w,h,oldW,oldH);
+        if(parcels!=null&&parcels.visible&&overview)parcels.fitBounds();
+    }
+    protected void onWindowVisibilityChanged(int visibility){
+        super.onWindowVisibilityChanged(visibility);
+        if(visibility!=VISIBLE&&position!=null)position.stop();
+    }
+    protected void onDetachedFromWindow(){
+        if(position!=null)position.stop();
+        exec.shutdownNow();super.onDetachedFromWindow();
+    }
     void tile(Canvas canvas,int a,int b,RectF rect){
         int zoom=z;
         String key=zoom+"_"+a+"_"+b;
@@ -142,7 +159,7 @@ public class RouteMap extends View{
             boolean free=true;
             for(RectF other:hits.keySet())if(RectF.intersects(r,other)){free=false;break;}
             if(!free)continue;
-            paint.setColor(col);paint.setStrokeWidth(2*dp);c.drawLine(x,y,r.centerX(),r.centerY(),paint);
+            paint.setColor(col);
             c.drawRoundRect(r,13*dp,13*dp,paint);
             RectF inner=new RectF(r);inner.inset(2*dp,2*dp);
             paint.setColor(Color.WHITE);c.drawRoundRect(inner,11*dp,11*dp,paint);
@@ -174,7 +191,8 @@ public class RouteMap extends View{
             float ax=sx(s.y),ay=sy(s.x);paint.setColor(Color.WHITE);c.drawCircle(ax,ay,10*dp,paint);paint.setColor(0xff2762e5);c.drawCircle(ax,ay,7*dp,paint);text(c,"출발",ax,ay+24*dp,0xff214aad,12);
         }
         if(s.tiles&&drawnTiles==0)text(c,"지도 불러오는 중 · 데이터 연결 확인",w/2f,24*dp,0xff375569,13);
-        if(!picker&&((z>=17&&!overview)||groups.isEmpty())){
+        if(parcels!=null&&parcels.visible)parcels.draw(c);
+        else if(!picker&&((z>=17&&!overview)||groups.isEmpty())){
             List<Box> first=target==null?null:stops.get(stopKey(target));
             if(first!=null)stopPin(c,first,true);
             for(List<Box> boxes:stops.values())if(boxes!=first)stopPin(c,boxes,false);
@@ -189,11 +207,11 @@ public class RouteMap extends View{
                 boolean overlap=false;for(RectF other:hits.keySet())if(RectF.intersects(other,r)){overlap=true;break;}
                 if(!overlap)break;r.offset(0,51*dp);
             }
-            paint.setColor(0xff173947);paint.setStrokeWidth(2*dp);c.drawLine((float)x,(float)y,r.centerX(),r.centerY(),paint);
             paint.setColor(done==n?0xff65787e:e.getKey().equals(s.selected)?0xff007c69:0xff173947);c.drawRoundRect(r,16*dp,16*dp,paint);
             text(c,e.getKey()+" "+done+"/"+n,r.centerX(),r.centerY()+5*dp,Color.WHITE,14);hits.put(r,e.getKey());
         }
         if(picker&&valid(px,py)){paint.setColor(0xffeb5139);c.drawCircle(sx(py),sy(px),10*dp,paint);}
+        if(position!=null)position.draw(c);
         double meter=40075016.686*Math.cos(Math.toRadians(lat(cy)))/world();
         if(meter>0&&h>120*dp){
             double max=78*dp*meter,pow=Math.pow(10,Math.floor(Math.log10(max)));

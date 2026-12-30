@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 
 // Index authenticated FBOX01 chunks and keep only one plaintext chunk available for ZIP seeks.
 sealed class SessionStream:Stream
@@ -10,18 +10,21 @@ sealed class SessionStream:Stream
     readonly List<(long start,long offset,int length)> blocks=new();
     long length,position;
     int loaded=-1;
-    public SessionStream(Stream file,string password,string answer){
+    public SessionStream(Stream file,string password,string answer,Action<double> progress=null){
         source=file;
         var key=Vault.ReadKey(file,password,answer);
         try{aes=new AesGcm(key,16);}finally{CryptographicOperations.ZeroMemory(key);}
         try{
             byte[] header=new byte[4];
+            int percent=-1;
             while(true){
                 file.ReadExactly(header);
                 int n=BitConverter.ToInt32(header);
                 if(n<0||n>Size)throw new InvalidDataException();
                 blocks.Add((length,file.Position,n));
                 Load(blocks.Count-1);
+                int current=(int)(100.0*file.Position/file.Length);
+                if(current!=percent){percent=current;progress?.Invoke(current/100.0);}
                 if(n==0){if(file.Position!=file.Length)throw new InvalidDataException();break;}
                 length+=n;
             }

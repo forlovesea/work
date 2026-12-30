@@ -1,4 +1,4 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 static class Tests{
  public static void Run(){
  var root=Directory.CreateTempSubdirectory("BoxTests").FullName;
@@ -31,7 +31,14 @@ static class Tests{
  string pw=" 테스트🔑!";
  try{Vault.Lock(root,"abc");throw new Exception("Invalid password accepted");}catch(Exception e)when(e.Message.Contains("4~20")){}
  if(!File.Exists(f)||File.Exists(Path.Combine(root,Vault.Marker)))throw new Exception("Original lost");
- Vault.Lock(root,pw);if(File.Exists(f))throw new Exception();
+ var progress=new List<int>();
+ try{
+ Vault.Lock(root,pw,(value,stage)=>{if(value>=50)throw new OperationCanceledException();});
+ throw new Exception("Failure not propagated");
+ }catch(OperationCanceledException){}
+ if(!File.ReadAllBytes(f).SequenceEqual(bytes)||Directory.EnumerateFiles(root,"*.part").Any()||File.Exists(Path.Combine(root,Vault.Marker)))throw new Exception("Interrupted lock cleanup");
+ Vault.Lock(root,pw,(value,stage)=>progress.Add(value));if(File.Exists(f))throw new Exception();
+ if(progress.First()!=0||progress.Last()!=100||!progress.SequenceEqual(progress.Order())||!progress.Any(v=>v>=50&&v<100))throw new Exception("Lock progress");
  using var s=File.OpenRead(Path.Combine(root,Vault.Marker));using var t=Vault.Temp();
  try{using var bad=new SessionStream(s,"bad!",null);throw new Exception("Wrong key");}catch(CryptographicException){}
  using(var session=new SessionStream(s,pw,null))

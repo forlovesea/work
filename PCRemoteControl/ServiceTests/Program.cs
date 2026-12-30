@@ -14,6 +14,21 @@ static class Program
     }
     static async Task Run(bool noUi)
     {
+        string pairId = Guid.NewGuid().ToString("N");
+        Check(ClipboardSync.Negotiate(JsonSerializer.SerializeToElement(new { file_session = pairId })) == null,
+            "legacy relay disables clipboard sharing");
+        Check(ClipboardSync.Negotiate(JsonSerializer.SerializeToElement(new { file_session = pairId, clipboard = ClipboardSync.Version })) == pairId,
+            "clipboard uses the negotiated pair identity");
+        using (var screenshot = new Bitmap(100, 80))
+        using (var png = new MemoryStream())
+        {
+            screenshot.Save(png, System.Drawing.Imaging.ImageFormat.Png);
+            byte[] bytes = png.ToArray();
+            Check(ClipboardSync.ValidHeader(bytes), "clipboard accepts PNG screenshot dimensions");
+            BinaryPrimitives.WriteUInt32BigEndian(bytes.AsSpan(16), uint.MaxValue);
+            Check(!ClipboardSync.ValidHeader(bytes), "oversized clipboard image rejected before decoding");
+            Check(!ClipboardSync.ValidHeader(bytes.AsSpan(0, 12)), "truncated clipboard header rejected");
+        }
         using (var monitor = new ServiceWatchdog())
         {
             monitor.Pulse(1000);

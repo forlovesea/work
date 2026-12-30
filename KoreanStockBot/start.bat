@@ -1,4 +1,8 @@
 @echo off
 cd /d "%~dp0"
-python app.py
+if exist ".venv\Scripts\python.exe" (
+  ".venv\Scripts\python.exe" -X utf8 simple_trader.py
+) else (
+  python -X utf8 simple_trader.py
+)
 if errorlevel 1 pause

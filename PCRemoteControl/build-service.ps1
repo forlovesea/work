@@ -1,6 +1,6 @@
-param([string]$ReleaseVersion = "0.4.5")
+param([string]$ReleaseVersion = "0.4.8")
 $ErrorActionPreference = 'Stop'
-$version = '0.4.5'
+$version = '0.4.8'
 $releaseDir = Join-Path $PSScriptRoot "release/v$ReleaseVersion"
 $publishDir = Join-Path $PSScriptRoot "Service/obj/publish-v$version"
 dotnet publish "$PSScriptRoot/Service/PCRemoteControl.Service.csproj" -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:EnableCompressionInSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:NuGetAudit=false -o $publishDir

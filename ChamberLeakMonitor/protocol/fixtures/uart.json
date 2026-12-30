@@ -1,0 +1,50 @@
+[
+  {
+    "v": 1,
+    "type": "status",
+    "seq": 4294967294,
+    "uptime_ms": 120000,
+    "fw": "1.0.0",
+    "s1": {
+      "raw": 1,
+      "state": "DRY"
+    },
+    "s2": {
+      "raw": 1,
+      "state": "UNKNOWN"
+    },
+    "overflow": false
+  },
+  {
+    "v": 1,
+    "type": "status",
+    "seq": 4294967295,
+    "uptime_ms": 120000,
+    "fw": "1.0.0",
+    "s1": {
+      "raw": 1,
+      "state": "DRY"
+    },
+    "s2": {
+      "raw": 0,
+      "state": "WET"
+    },
+    "overflow": false
+  },
+  {
+    "v": 1,
+    "type": "status",
+    "seq": 0,
+    "uptime_ms": 120000,
+    "fw": "1.0.0",
+    "s1": {
+      "raw": 1,
+      "state": "DRY"
+    },
+    "s2": {
+      "raw": 1,
+      "state": "DRY"
+    },
+    "overflow": true
+  }
+]

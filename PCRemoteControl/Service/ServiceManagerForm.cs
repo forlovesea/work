@@ -36,7 +36,7 @@ sealed class ServiceManagerForm : Form
 
     public ServiceManagerForm()
     {
-        Text = "PCRemoteControl v0.4.5 · TARGET 서비스 관리";
+        Text = "PCRemoteControl v0.4.8 · TARGET 서비스 관리";
         Size = new Size(820, 820); MinimumSize = new Size(720, 740); StartPosition = FormStartPosition.CenterScreen;
         var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(16), ColumnCount = 2, RowCount = 10 };
         layout.ColumnStyles.Add(new ColumnStyle(SizeType.Absolute, 130)); layout.ColumnStyles.Add(new ColumnStyle(SizeType.Percent, 100));

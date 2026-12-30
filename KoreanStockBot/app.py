@@ -1,5 +1,6 @@
 """Offline desktop UI and command-line backtesting (Python 3.10+)."""
 import argparse
+import sys
 import calendar
 import json
 from datetime import date, datetime, timedelta
@@ -489,4 +490,8 @@ if __name__ == '__main__':
         bot.export(args.output)
         print(json.dumps({k:v for k,v in bot.report().items() if k!='periods'},ensure_ascii=False,indent=2))
     else:
-        gui(args.mode)
+        if args.mode == 'stock' or len(sys.argv) == 1:
+            from simple_trader import main
+            main()
+        else:
+            gui(args.mode)

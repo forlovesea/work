@@ -74,13 +74,14 @@ public class MainActivity extends Activity implements LocationListener {
         root.addView(copy);setContentView(root);
     }
     void load(){
+        history.clear();
         s=new Store(this,demo?"practice":"today");
         try{s.load();}catch(Exception ex){fatal();return;}
         if(active())tab=2;else if(s.phase.equals("finished"))tab=3;
         render();
     }
     protected void onSaveInstanceState(Bundle b){super.onSaveInstanceState(b);b.putInt("tab",tab);b.putBoolean("loop",loop);}
-    public void onConfigurationChanged(android.content.res.Configuration c){super.onConfigurationChanged(c);render();}
+    public void onConfigurationChanged(android.content.res.Configuration c){super.onConfigurationChanged(c);if(tab!=1)render();}
     protected void onDestroy(){stopGps();handler.removeCallbacksAndMessages(null);io.shutdown();super.onDestroy();}
     protected void onStop(){stopGps();super.onStop();}
     void fatal(){new AlertDialog.Builder(this).setTitle("저장소 오류").setMessage("기록 보호를 위해 작업을 멈췄습니다. 기기 저장 공간을 확인하세요.").setCancelable(false).setPositiveButton("닫기",(d,i)->finish()).show();}
@@ -124,7 +125,28 @@ public class MainActivity extends Activity implements LocationListener {
     String status(){
         switch(s.phase){case "sorting":return "분류 중";case "adding":return "추가 분류 중";case "loaded":return "상차 준비";case "delivery":return "배송 중";case "finished":return "배송 완료";default:return "분류 대기";}
     }
-    void go(int n){tab=n;filter="";onlyOpen=false;render();}
+    private final ArrayDeque<PageState> history=new ArrayDeque<>();
+    private class PageState {
+        final int page=tab;
+        final String group=filter,focused=focus;
+        final boolean open=onlyOpen;
+    }
+    void remember(){
+        if(history.size()>=64)history.removeLast();
+        history.push(new PageState());
+    }
+    void previous(){
+        if(history.isEmpty()){firstPage();return;}
+        PageState page=history.pop();
+        tab=page.page;filter=page.group;onlyOpen=page.open;focus=page.focused;
+        if(!filter.isEmpty()&&!groups(s.boxes.values()).containsKey(filter))filter="";
+        render();
+    }
+    void firstPage(){history.clear();tab=0;filter="";onlyOpen=false;focus="";render();}
+    void go(int n){
+        if(tab!=n||!filter.isEmpty())remember();
+        tab=n;filter="";onlyOpen=false;render();
+    }
     TextView headerButton(LinearLayout top,String title,int color,Runnable action){
         TextView v=btn(top,title,WHITE,action);
         v.setTextColor(color);v.setTextSize(14);v.setMinHeight(dp(48));v.setMinWidth(dp(48));
@@ -174,7 +196,7 @@ public class MainActivity extends Activity implements LocationListener {
             final boolean success=cleared;
             runOnUiThread(()->{
                 if(isDestroyed()||isFinishing())return;
-                progress.dismiss();working=false;tab=0;loop=false;onlyOpen=false;focus="";filter="";
+                progress.dismiss();working=false;history.clear();tab=0;loop=false;onlyOpen=false;focus="";filter="";
                 demo=getSharedPreferences("prefs",0).getBoolean("demo",false);
                 load();
                 if(success)toast("초기화했습니다");
@@ -189,15 +211,25 @@ public class MainActivity extends Activity implements LocationListener {
         frame.setOnApplyWindowInsetsListener((v,in)->{
             if(Build.VERSION.SDK_INT>=30){Insets a=in.getInsets(WindowInsets.Type.displayCutout()|WindowInsets.Type.ime());v.setPadding(a.left,a.top,a.right,a.bottom);}return in;});
         LinearLayout top=row(shell);pad(top,8,1);top.setBackgroundColor(WHITE);
-        boolean wide=getResources().getConfiguration().screenWidthDp>=460;
-        TextView logo=txt(top,(demo?"연습 중":"배송별")+" v"+BuildConfig.VERSION_NAME,wide?20:17,NAVY,true);
-        if(wide)txt(top,status(),14,GREEN,true);
-        TextView helpButton=headerButton(top,"사용법",NAVY,this::help);
-        FieldUI.press(helpButton,bg(PALE,12));
-        LinearLayout actions=getResources().getConfiguration().screenWidthDp>=400?top:row(shell);
-        if(actions!=top){actions.setBackgroundColor(WHITE);actions.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);}
-        headerButton(actions,"초기화",RED,this::confirmReset);
-        headerButton(actions,"프로그램 종료",NAVY,this::exitProgram);
+        TextView back=headerButton(top,"이전",NAVY,this::previous);
+        back.setEnabled(!history.isEmpty()||tab!=0);
+        if(!back.isEnabled())back.setAlpha(.45f);
+        headerButton(top,"처음",GREEN,this::firstPage);
+        TextView logo=txt(top,(demo?"연습 중":"배송별")+" v"+BuildConfig.VERSION_NAME,17,NAVY,true);
+        logo.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+        if(getResources().getConfiguration().screenWidthDp>=560)txt(top,status(),14,GREEN,true);
+        LinearLayout actions=row(shell);actions.setBackgroundColor(WHITE);
+        TextView helpButton=btn(actions,"사용법",PALE,this::help);
+        TextView reset=btn(actions,"초기화",WHITE,this::confirmReset);
+        reset.setTextColor(RED);
+        TextView quit=btn(actions,"프로그램 종료",WHITE,this::exitProgram);
+        ((LinearLayout.LayoutParams)quit.getLayoutParams()).weight=1.55f;
+        for(TextView action:new TextView[]{helpButton,reset,quit}){
+            action.setMinHeight(dp(48));pad(action,2,1);
+            action.setSingleLine(true);
+            action.setAutoSizeTextTypeUniformWithConfiguration(10,15,1,TypedValue.COMPLEX_UNIT_SP);
+            ((LinearLayout.LayoutParams)action.getLayoutParams()).setMargins(dp(2),0,dp(2),dp(2));
+        }
         if(tab==1){body=column();shell.addView(body,new LinearLayout.LayoutParams(-1,0,1));mapPanel();}
         else{
             ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
@@ -338,14 +370,12 @@ public class MainActivity extends Activity implements LocationListener {
         SharedPreferences sizes=getSharedPreferences("cargo_floor",MODE_PRIVATE);
         TextView hint=note(page,"");
         CargoView map=new CargoView(this,groups(s.boxes.values()));
-        TextView step=new TextView(this);
-        step.setTextSize(15);step.setTextColor(NAVY);step.setTypeface(Typeface.DEFAULT_BOLD);
         Runnable refresh=()->{
             Vehicle model=(Vehicle)vehicle.getSelectedItem();
             if(model==null)return;
             int width=sizes.getInt(model.name+".w",0),depth=sizes.getInt(model.name+".d",0);
             Vehicle.Floor floor=width>0 && depth>0?new Vehicle.Floor(width,depth,"내 실측값"):model.floor();
-            map.setVehicle(model.layout,floor);step.setText(map.stepLabel());
+            map.setVehicle(model.layout,floor);
             hint.setText(floor==null?"차체 유형별 예시 · 내 차 치수를 입력하면 실제 바닥 비율로 표시합니다.":
                     floor.source+"\n폭 "+floor.width+" × 깊이 "+floor.depth+" mm");
         };
@@ -377,20 +407,11 @@ public class MainActivity extends Activity implements LocationListener {
                 refresh.run();dialog.dismiss();
             });
         });
-        page.addView(map,-1,-2);
-        page.addView(step,-1,-2);
-        SeekBar progress=new SeekBar(this);
-        progress.setContentDescription("상차 단계");
-        progress.setMax(Math.max(0,map.count()-1));progress.setProgress(progress.getMax());
-        if(map.count()>1)page.addView(progress,-1,dp(48));
-        progress.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
-            public void onProgressChanged(SeekBar bar,int i,boolean user){
-                map.setStep(i);step.setText(map.stepLabel());
-            }
-            public void onStartTrackingTouch(SeekBar bar){}
-            public void onStopTrackingTouch(SeekBar bar){}
-        });
-        note(page,(map.count()>1?"슬라이더를 왼쪽부터 움직여 상차 순서를 확인하세요. ":"")+"구역은 수량 기준이며 상자 크기와 높이는 예시입니다.");
+        HorizontalScrollView viewport=new HorizontalScrollView(this);
+        viewport.setFillViewport(true);
+        viewport.addView(map,-2,-2);
+        page.addView(viewport,-1,-2);
+        note(page,"앞쪽부터 싣고 A그룹은 문 가까이에 두세요. 구역과 상자 크기는 예시입니다.");
         vehicle.setOnItemSelectedListener(new AdapterView.OnItemSelectedListener(){
             public void onNothingSelected(AdapterView<?> parent){}
             public void onItemSelected(AdapterView<?> parent,View view,int index,long id){refresh.run();}
@@ -471,7 +492,7 @@ public class MainActivity extends Activity implements LocationListener {
             FieldUI.accessible(c,g+" 그룹 "+(current?"배송 중 ":"")+"전체 "+size+"개, 완료 "+d+"개, 미완료 "+(size-d)+"개. 주소 목록 열기");
         }
     }
-    void detail(String g){focus=g;tab=2;filter=g;render();}
+    void detail(String g){if(tab!=2||!filter.equals(g))remember();focus=g;tab=2;filter=g;render();}
     void mode(){new AlertDialog.Builder(this).setTitle("코드 종류").setSingleChoiceItems(new String[]{"자동 인식","바코드만","QR 코드만"},s.mode,(d,i)->{s.mode=i;save();d.dismiss();render();}).show();}
     void radius(){int[] choices={80,150,250,400,700,1000,2000};new AlertDialog.Builder(this).setTitle("첫 배송지 중심 그룹 반경").setItems(new String[]{"80 m","150 m","250 m","400 m","700 m","1 km","2 km"},(d,i)->{s.radius=choices[i];save();render();}).show();}
     void finishSort(){
@@ -496,7 +517,7 @@ public class MainActivity extends Activity implements LocationListener {
             Box b=new Box(String.format(Locale.US,"TEST%03d",i+1),addr,s.x+.001+(j/5)*.005+(i%5)*.00012,s.y+.001+(j%5)*.006+(i%4)*.0001);
             b.scanned=now();s.boxes.put(b.code,b);
         }
-        getSharedPreferences("prefs",0).edit().putBoolean("demo",true).apply();save();go(0);
+        getSharedPreferences("prefs",0).edit().putBoolean("demo",true).apply();save();firstPage();
     }
     void exitPractice(){for(Box b:s.boxes.values())if(b.photo.startsWith("practice-"))deleteFile(b.photo);demo=false;getSharedPreferences("prefs",0).edit().putBoolean("demo",false).apply();tab=0;filter="";load();}
 
@@ -506,7 +527,9 @@ public class MainActivity extends Activity implements LocationListener {
     }
     public void onRequestPermissionsResult(int req,String[] names,int[] flags){
         super.onRequestPermissionsResult(req,names,flags);Runnable fn=permitted;permitted=null;
-        if(fn!=null&&flags.length>0&&flags[0]==PackageManager.PERMISSION_GRANTED)fn.run();
+        boolean granted=flags.length>0&&flags[0]==PackageManager.PERMISSION_GRANTED;
+        for(int i=0;i<flags.length;i++)if(names[i].equals("android.permission.ACCESS_COARSE_LOCATION")&&flags[i]==PackageManager.PERMISSION_GRANTED)granted=true;
+        if(fn!=null&&granted)fn.run();
         else{loop=false;toast("권한이 없습니다. 직접 입력이나 파일 선택을 이용하세요.");}
     }
     void gps(){
@@ -599,6 +622,17 @@ public class MainActivity extends Activity implements LocationListener {
     void enableMap(Runnable next){
         confirm("도로 지도 사용","화면에 보이는 지역의 지도 타일을 OpenStreetMap에 요청합니다. 송장번호와 사진은 보내지 않습니다. 데이터 연결이 필요합니다.","사용",()->{s.tiles=true;save();next.run();});
     }
+    TextView mapButton(FrameLayout surface,String title,int margin){
+        TextView button=new FieldUI.Action(this);
+        button.setText(title);button.setTextColor(NAVY);button.setGravity(Gravity.CENTER);
+        button.setTypeface(Typeface.DEFAULT_BOLD);button.setSingleLine(true);
+        button.setAutoSizeTextTypeUniformWithConfiguration(9,13,1,TypedValue.COMPLEX_UNIT_SP);
+        button.setElevation(dp(4));button.setFocusable(true);
+        FieldUI.press(button,bg(WHITE,34));
+        FrameLayout.LayoutParams pin=new FrameLayout.LayoutParams(dp(64),dp(64),Gravity.END|Gravity.BOTTOM);
+        pin.setMargins(0,0,dp(margin),dp(34));surface.addView(button,pin);
+        return button;
+    }
     void mapPanel(){
         pad(body,10,8);
         txt(body,"오늘 "+count()+"개  ·  완료 "+done()+"개  ·  남은 "+(count()-done())+"개",18,NAVY,true);
@@ -611,36 +645,82 @@ public class MainActivity extends Activity implements LocationListener {
         }
         stops.sort(Comparator.comparing(Box::completed));
         String initial=mapHint();
-        TextView label=note(body,initial);
+        LinearLayout summary=row(body);
+        TextView label=note(summary,initial);
+        TreeMap<String,Box> groupStops=new TreeMap<>(ORDER);
+        for(Box b:stops)groupStops.putIfAbsent(b.group,b);
+        TextView groupMenu=headerButton(summary,"그룹 "+groupStops.size()+" ▾",GREEN,()->{
+            ArrayList<Box> items=new ArrayList<>(groupStops.values());
+            String[] names=new String[items.size()+1];
+            names[0]="전체 그룹";
+            for(int i=0;i<items.size();i++){
+                Box b=items.get(i);
+                names[i+1]=(b.group.isEmpty()?"미분류":b.group+"그룹")+" · "+KoreanAddress.street(b.address);
+            }
+            new AlertDialog.Builder(this).setTitle("표시할 배송 그룹")
+                    .setItems(names,(dialog,index)->map.parcels.selectGroup(index==0?null:items.get(index-1).group))
+                    .setNegativeButton("닫기",null).show();
+        });
+        groupMenu.setVisibility(View.GONE);
         label.setMaxLines(2);label.setEllipsize(android.text.TextUtils.TruncateAt.END);
-        body.addView(map,new LinearLayout.LayoutParams(-1,0,1));
+        FrameLayout surface=new FrameLayout(this);
+        body.addView(surface,new LinearLayout.LayoutParams(-1,0,1));
+        surface.addView(map,-1,-1);
+        TextView locate=mapButton(surface,"현재위치",10);
+        TextView deliveries=mapButton(surface,"배송위치",82);
+        map.parcels=new DeliveryPins(map,stops,label);
+        locate.setOnClickListener(v->{
+            stopGps();
+            if(!map.parcels.visible)label.setText("빨간 점은 현재위치 · 부채꼴은 휴대폰 방향");
+            map.position.locate();
+        });
+        deliveries.setOnClickListener(v->{
+            if(stops.isEmpty()){toast("위치가 등록된 배송지가 없습니다.");return;}
+            boolean show=!map.parcels.visible;
+            map.parcels.visible=show;
+            groupMenu.setVisibility(show?View.VISIBLE:View.GONE);
+            deliveries.setSelected(show);
+            deliveries.setTextColor(show?WHITE:NAVY);
+            FieldUI.press(deliveries,bg(show?GREEN:WHITE,34));
+            if(show){
+                stopGps();
+                map.parcels.overview();
+                map.position.locate(false);
+            }else{
+                map.parcels.stops.select(null);
+                map.fit();map.invalidate();label.setText(mapHint());
+            }
+        });
+
         map.setContentDescription("배송 지도. 확대하면 배송 건물과 도로명을 표시합니다.");
         if(!stops.isEmpty()){
             LinearLayout actions=row(body);
-            btn(actions,"이전",WHITE,()->focusMap(map,stops,label,-1));
+            btn(actions,"이전",WHITE,()->focusMap(map,stops,label,-1)).setContentDescription("이전 배송지");
             btn(actions,"배송지",PALE,()->focusMap(map,stops,label,0));
             btn(actions,"다음",WHITE,()->focusMap(map,stops,label,1));
-            btn(actions,"길찾기",PALE,()->navigate(map.target==null?stops.get(0):map.target));
+            btn(actions,"길찾기",PALE,()->navigate(map.parcels.destination()));
         }
         LinearLayout r=row(body);
         btn(r,"−",WHITE,()->map.zoom(-1)).setContentDescription("지도 축소");
         btn(r,"＋",WHITE,()->map.zoom(1)).setContentDescription("지도 확대");
-        btn(r,"전체",WHITE,()->{map.fit();map.invalidate();label.setText(mapHint());});
-        TextView toggle=btn(r,s.tiles?"도로 끄기":"도로 지도",PALE,()->{});
+        btn(r,"전체",WHITE,()->{if(map.parcels.visible)map.parcels.overview();else{map.fit();map.invalidate();label.setText(mapHint());}});
+        TextView toggle=btn(r,s.tiles?"도로지도 ✓":"도로지도",PALE,()->{});
         Runnable refresh=()->{
-            toggle.setText(s.tiles?"도로 끄기":"도로 지도");
-            if(map.target==null)label.setText(mapHint());
+            toggle.setText(s.tiles?"도로지도 ✓":"도로지도");
+            if(map.target==null&&!map.parcels.visible)label.setText(mapHint());
             map.invalidate();
         };
         toggle.setOnClickListener(v->{if(s.tiles){s.tiles=false;save();refresh.run();}else enableMap(refresh);});
         ((LinearLayout.LayoutParams)toggle.getLayoutParams()).weight=1.8f;
     }
-    String mapHint(){return s.tiles?"확대하면 건물명과 도로명 주소가 보여요":"지명과 주변 건물은 ‘도로 지도’를 켜세요";}
+    String mapHint(){return s.tiles?"확대하면 건물명과 도로명 주소가 보여요":"지명과 주변 건물은 ‘도로지도’를 켜세요";}
     void focusMap(RouteMap map,List<Box> stops,TextView label,int delta){
+        if(map.parcels.visible)stops=map.parcels.stops.current();
         int i=stops.indexOf(map.target);
         i=i<0?(delta<0?stops.size()-1:0):Math.floorMod(i+delta,stops.size());
         Box b=stops.get(i);
         map.focusStop(b);
+        if(map.parcels.visible)return;
         label.setText((i+1)+"/"+stops.size()+"  "+(b.group.isEmpty()?"":b.group+"그룹  ")+KoreanAddress.street(b.address)+(KoreanAddress.mapTitle(b.address).equals(KoreanAddress.shortRoad(b.address))?"":"  "+KoreanAddress.mapTitle(b.address)));
     }
     void help(){new AlertDialog.Builder(this).setTitle("배송별  v"+BuildConfig.VERSION_NAME+"  ·  사용법").setMessage("출발지 설정 → 송장 스캔 → 분류 완료 → 먼 그룹부터 상차 → A부터 배송\n\n번호만 있으면 한글 OCR로 받는 분 주소를 읽습니다. 송장과 대조 후 도로명 검색으로 위치를 확인하세요. 택배사와 연동하지 않는 개인용 도구입니다.\n\nUTF-8 CSV 첫 줄\ncode,address,lat,lon\n\n예시\n001,연습로 1,37.566,126.978\n\n주소에 쉼표가 있으면 큰따옴표로 감싸세요. 위도·경도가 없으면 주소 검색 또는 지도 선택이 필요합니다.\n\nQR 예시\n001|연습로 1|37.566|126.978\n또는 같은 필드명의 JSON 객체\n\n송장번호만 있는 바코드와 QR은 목록에서 대조합니다. 택배사 비공개 코드 해독이나 서버 조회는 지원하지 않습니다.").setPositiveButton("닫기",null).show();}
@@ -730,7 +810,13 @@ public class MainActivity extends Activity implements LocationListener {
         if(onlyOpen&&completeCount(group)==group.size())note(body,"이 그룹에 남은 택배가 없습니다.");
         for(Box b:group){
             if(onlyOpen&&b.completed())continue;
-            LinearLayout c=card(body,WHITE);txt(c,b.address,17,NAVY,true);
+            LinearLayout header=row(card(body,WHITE)),c=column();
+            header.addView(c,new LinearLayout.LayoutParams(0,-2,1));
+            TextView nav=btn(header,"네비게이션",GREEN,()->navigate(b));
+            nav.setTextSize(14);
+            nav.setLayoutParams(new LinearLayout.LayoutParams(dp(96),-2));
+            nav.setContentDescription(b.address+" 네비게이션");
+            txt(c,b.address,17,NAVY,true);
             txt(c,shortCode(b.code)+"  ·  "+(b.completed()?time(b.done)+" 완료":"미완료"),14,b.completed()?GREEN:MUTED,true);
             String action=b.completed()?"사진 보기":demo&&active()?"연습 스캔":"지도 앱에서 열기";
             txt(c,action+"  ›",14,GREEN,true);
@@ -739,8 +825,45 @@ public class MainActivity extends Activity implements LocationListener {
         }
     }
     void navigate(Box b){
-        try{startActivity(new Intent(Intent.ACTION_VIEW,Uri.parse("geo:"+b.lat+","+b.lon+"?q="+b.lat+","+b.lon)));}
-        catch(Exception e){toast("지도 앱이 필요합니다");}
+        if(!valid(b.lat,b.lon)){toast("배송지 좌표를 먼저 등록해 주세요.");return;}
+        String name=Uri.encode(b.address);
+        String[] packages={"net.daum.android.map","com.nhn.android.nmap","com.skt.tmap.ku"};
+        String[] labels={"카카오맵","네이버 지도","T맵","다른 지도 앱에서 열기"};
+        String[] links={
+            "kakaomap://route?ep="+b.lat+","+b.lon+"&by=CAR",
+            "nmap://navigation?dlat="+b.lat+"&dlng="+b.lon+"&dname="+name+"&appname="+getPackageName(),
+            "tmap://route?goalx="+b.lon+"&goaly="+b.lat+"&goalname="+name
+        };
+        boolean[] installed=new boolean[packages.length];
+        for(int i=0;i<packages.length;i++){
+            try{
+                getPackageManager().getPackageInfo(packages[i],0);
+                installed[i]=true;
+            }catch(PackageManager.NameNotFoundException e){labels[i]+="  ·  설치";}
+        }
+        new AlertDialog.Builder(this).setTitle("네비게이션 선택\n"+b.address)
+            .setItems(labels,(dialog,i)->{
+                if(i<packages.length&&!installed[i]){
+                    String id=packages[i];
+                    if(!openLink("market://details?id="+id,"com.android.vending")&&
+                       !openLink("https://play.google.com/store/apps/details?id="+id,null))
+                        toast("설치 페이지를 열 수 없습니다.");
+                    return;
+                }
+                if(i<packages.length&&openLink(links[i],packages[i]))return;
+                String geo="geo:"+b.lat+","+b.lon+"?q="+b.lat+","+b.lon+"("+name+")";
+                if(!openLink(geo,i<packages.length?packages[i]:null))
+                    toast("지도를 열 수 없습니다. 다른 앱을 선택해 주세요.");
+            }).setNegativeButton("취소",null).show();
+    }
+    boolean openLink(String uri,String pkg){
+        try{
+            Intent intent=new Intent(Intent.ACTION_VIEW,Uri.parse(uri));
+            if(pkg!=null)intent.setPackage(pkg);
+            else if(uri.startsWith("geo:"))intent=Intent.createChooser(intent,"지도 앱 선택");
+            startActivity(intent);
+            return true;
+        }catch(ActivityNotFoundException|SecurityException e){return false;}
     }
 
     protected void onActivityResult(int code,int result,Intent data){
@@ -878,7 +1001,7 @@ public class MainActivity extends Activity implements LocationListener {
         if(demo)btn(body,"연습 종료",PALE,this::exitPractice);
         btn(body,"새 작업일 시작",WHITE,()->confirm("기존 작업 삭제","남은 택배 "+(count()-done())+"개를 포함한 현재 목록과 배송 사진을 삭제합니다. 필요하면 먼저 ZIP을 저장하세요.","삭제 후 새로 시작",()->{
             Store old=s;Store fresh=new Store(this,demo?"practice":"today");fresh.mode=old.mode;fresh.radius=old.radius;fresh.tiles=old.tiles;s=fresh;
-            if(save()){for(Box b:old.boxes.values())if(!b.photo.isEmpty())deleteFile(b.photo);deleteFile("capture.jpg");go(0);}
+            if(save()){for(Box b:old.boxes.values())if(!b.photo.isEmpty())deleteFile(b.photo);deleteFile("capture.jpg");firstPage();}
         }));
         groupCards(false);
     }
@@ -899,5 +1022,5 @@ public class MainActivity extends Activity implements LocationListener {
             final boolean success=ok;runOnUiThread(()->{working=false;toast(success?"ZIP 저장 완료":"저장 실패 · 공간을 확인하세요");});
         });
     }
-    public void onBackPressed(){if(working)return;if(!filter.isEmpty())go(2);else if(tab!=0)go(0);else super.onBackPressed();}
+    public void onBackPressed(){if(working)return;if(!history.isEmpty()||tab!=0)previous();else super.onBackPressed();}
 }

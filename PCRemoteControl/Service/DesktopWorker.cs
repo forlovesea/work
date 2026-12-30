@@ -60,6 +60,7 @@ static class DesktopWorker
         IntPtr original = GetThreadDesktop(GetCurrentThreadId()), current = IntPtr.Zero;
         string desktopName = "", epoch = Guid.NewGuid().ToString("N");
         string? selected = null;
+        ClipboardSync? clipboard = null;
         bool sessionActive = false;
         try
         {
@@ -95,6 +96,7 @@ static class DesktopWorker
                             if (!SetThreadDesktop(input)) throw new Win32Exception(Marshal.GetLastWin32Error(), "입력 데스크톱 전환 실패");
                             if (current != IntPtr.Zero) CloseDesktop(current);
                             current = input; input = IntPtr.Zero;
+                            clipboard = null;
                             desktopName = name; epoch = Guid.NewGuid().ToString("N");
                         }
                     }
@@ -107,7 +109,18 @@ static class DesktopWorker
                     }
                     var active = MonitorInfo.Resolve(monitors, selected) ?? throw new IOException("활성 모니터가 없습니다.");
                     selected = active.Id;
-                    if (action is "key" or "mouse" or "capture_shortcut")
+                    if (action == "clipboard")
+                    {
+                        object? packet = null;
+                        if (desktopName.Equals("Default", StringComparison.OrdinalIgnoreCase))
+                        {
+                            string id = request.GetProperty("session").GetString()!;
+                            if (clipboard?.Session != id) clipboard = new(id);
+                            packet = clipboard.Exchange(request.TryGetProperty("packet", out var value) ? value : null);
+                        }
+                        response = new { packet };
+                    }
+                    else if (action is "key" or "mouse" or "capture_shortcut")
                     {
                         if (InputPolicy.Allows(request, active.Id, epoch))
                         {

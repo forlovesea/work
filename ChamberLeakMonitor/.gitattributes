@@ -1,0 +1,4 @@
+protocol/fixtures/*.bin binary
+android_app/gradlew text eol=lf
+*.apk binary
+*.exe binary

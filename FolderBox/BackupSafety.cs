@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Security.Principal;
 using System.Text;
 using System.Runtime.InteropServices;
@@ -121,7 +121,7 @@ sealed partial class BackupEngine
         }
         Walk("");
     }
-    static long FreeAt(string dest){
+    internal static long FreeAt(string dest){
         if(!GetDiskFreeSpaceEx(Path.GetDirectoryName(dest),out ulong free,out _,out _))throw new IOException("저장 공간을 확인할 수 없습니다.",new System.ComponentModel.Win32Exception());
         return (long)Math.Min(free,(ulong)long.MaxValue);
     }

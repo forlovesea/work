@@ -1,0 +1,35 @@
+[
+  {
+    "v": 1,
+    "device_id": "CHAMBER_01",
+    "session_id": "cfe35d12-abd3-4a76-a993-64bd274286aa",
+    "command_id": "95ace6dd-91f1-4e4b-bfe3-56f753657a72",
+    "desired": "OFF",
+    "actor_id": "operator-01",
+    "reason": "현장 영상 확인 후 차단",
+    "issued_at": "2026-12-30T01:31:00Z",
+    "expires_at": "2026-12-30T01:31:10Z"
+  },
+  {
+    "v": 1,
+    "device_id": "CHAMBER_01",
+    "session_id": "cfe35d12-abd3-4a76-a993-64bd274286aa",
+    "command_id": "95ace6dd-91f1-4e4b-bfe3-56f753657a72",
+    "desired": "OFF",
+    "actor_id": "operator-01",
+    "reason": "현장 영상 확인 후 차단",
+    "issued_at": "2026-12-30T01:31:00Z",
+    "expires_at": "2026-12-30T01:31:10Z"
+  },
+  {
+    "v": 1,
+    "device_id": "CHAMBER_01",
+    "session_id": "cfe35d12-abd3-4a76-a993-64bd274286aa",
+    "command_id": "95ace6dd-91f1-4e4b-bfe3-56f753657a72",
+    "desired": "OFF",
+    "actor_id": "operator-01",
+    "reason": "현장 영상 확인 후 차단",
+    "issued_at": "2026-12-30T01:31:00Z",
+    "expires_at": "2026-12-30T01:31:00Z"
+  }
+]

@@ -62,6 +62,9 @@ def main():
         parser.add_argument('--output',type=Path,required=True)
         args=parser.parse_args()
         raise SystemExit(worker(args.as_of,args.output))
+    elif name in ('koreanstockbotstock', 'koreanstockbot'):
+        from simple_trader import main as simple_main
+        simple_main()
     elif name=='koreanstockbotadvisor':
         from advisor_gui import main as advisor_main
         advisor_main()

@@ -1,0 +1,11 @@
+[
+  {
+    "v": 1,
+    "device_id": "CHAMBER_01",
+    "session_id": "cfe35d12-abd3-4a76-a993-64bd274286aa",
+    "ts": "2026-12-30T01:31:00Z",
+    "action": "open",
+    "video_session_id": "95ace6dd-91f1-4e4b-bfe3-56f753657a72",
+    "expires_at": "2026-12-30T01:31:10Z"
+  }
+]

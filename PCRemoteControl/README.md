@@ -1,11 +1,17 @@
-# PCRemoteControl v0.4.6
+﻿# PCRemoteControl v0.4.8
 
-## 버전별 업데이트 (문서 갱신: 2026-12-25)
+## 버전별 업데이트 (문서 갱신: 2026-12-27)
 
-HOST는 **v0.4.6**, TARGET은 **v0.4.5**입니다. 기존 v0.4.5 사용자는 HOST만 교체하면 됩니다.
+클립보드 공유를 사용하려면 **Relay를 먼저 업데이트**하고 HOST와 TARGET 서비스를 모두 v0.4.8로 교체하세요. 구버전과 연결하면 공유가 비활성화됩니다.
+
+원격접속 후 어느 쪽에서든 텍스트를 복사하거나 Win+Shift+S로 캡처한 뒤 반대쪽 앱에서 Ctrl+V를 누르세요. TARGET의 일반 데스크톱에서만 동기화됩니다. 접속 전 내용은 보내지 않습니다. 접속 중 복사한 비밀번호 등 민감한 내용도 붙여넣기 전에 자동 전송되므로 주의하세요.
+
+일반 텍스트는 UTF-8 기준 최대 5 MiB까지 지원합니다. PNG가 5 MiB를 넘으면 가로와 세로를 절반씩 줄여 전송합니다. 파일은 파일 전송 창을 사용하세요.
 
 | 버전 | 주요 업데이트 |
 | --- | --- |
+| v0.4.8 | HOST와 TARGET 간 텍스트 및 캡처 이미지 자동 동기화 |
+| v0.4.7 | HOST 파일 전송 창에서 폴더를 황금색으로 표시 |
 | v0.4.6 | HOST 전체화면에서 F12로 TARGET 모니터 선택 (숫자 키 또는 클릭) |
 | v0.4.5 | 서비스 비정상 종료 자동 복구 및 작업 루프 응답 감시 추가 |
 | v0.4.4 | HOST와 서비스 TARGET 분리, 일반 TARGET 및 Watchdog 제거 |
@@ -27,15 +33,15 @@ HOST는 **v0.4.6**, TARGET은 **v0.4.5**입니다. 기존 v0.4.5 사용자는 HO
 
 ## 실행 및 업데이트
 
-1. 제어받을 PC에서 `release/v0.4.6/PCRemoteControl.Target-v0.4.5.exe`를 관리자 권한으로 실행하고 **설치 / 설정 저장 후 시작**을 누릅니다. 처음 설치하면 [서비스 안내](Service/README.md)에 따라 Relay에 기기를 등록합니다. 기존 서비스 업데이트 시 기기 ID와 키는 유지됩니다.
-2. 제어할 PC에서 `release/v0.4.6/PCRemoteControl.Host-v0.4.6.exe`를 실행합니다. **서버 연결**과 이메일 인증 후 목록에서 TARGET을 선택하고 **원격접속**을 누릅니다.
+1. 제어받을 PC에서 `release/v0.4.8/PCRemoteControl.Target-v0.4.8.exe`를 관리자 권한으로 실행하고 **설치 / 설정 저장 후 시작**을 누릅니다. 처음 설치하면 [서비스 안내](Service/README.md)에 따라 Relay에 기기를 등록합니다. 기존 서비스 업데이트 시 기기 ID와 키는 유지됩니다.
+2. 제어할 PC에서 `release/v0.4.8/PCRemoteControl.Host-v0.4.8.exe`를 실행합니다. **서버 연결**과 이메일 인증 후 목록에서 TARGET을 선택하고 **원격접속**을 누릅니다.
 3. 기존 일반 TARGET을 사용했다면 해당 앱과 Watchdog을 종료하고 등록해 둔 자동 실행 항목을 해제하세요. 서비스는 별도의 기기 ID와 공유 폴더를 사용합니다. 기존 서비스 사용자는 이번 분리를 위해 Relay를 변경할 필요가 없습니다.
 
 HOST에는 역할 선택과 `--target` 실행 경로가 없습니다. 서비스에서 지원하는 TLS Relay JPEG를 사용하며 WebRTC 옵션과 FFmpeg 패키지를 제거했습니다. HOST 설정과 로그는 각각 `%LOCALAPPDATA%\PCRemoteControl\settings.json`, `%LOCALAPPDATA%\PCRemoteControl\client.log`에 저장됩니다.
 
 ## TARGET 자동 복구
 
-v0.4.5 TARGET 관리 창에서 **설치 / 설정 저장 후 시작**을 눌러 기존 서비스를 업데이트하세요. 관리 창을 닫아도 서비스는 계속 실행됩니다. Windows가 서비스 장애 시 재시작하고 내장 Watchdog이 작업 루프의 응답을 확인합니다. 별도 Watchdog 설치나 Relay 업데이트는 필요 없습니다. 정상 중지는 관리 창의 서비스 중지 버튼을 사용하세요.
+v0.4.8 TARGET 관리 창에서 **설치 / 설정 저장 후 시작**을 눌러 기존 서비스를 업데이트하세요. 관리 창을 닫아도 서비스는 계속 실행됩니다. Windows가 서비스 장애 시 재시작하고 내장 Watchdog이 작업 루프의 응답을 확인합니다. 별도 Watchdog 설치는 필요 없습니다. 정상 중지는 관리 창의 서비스 중지 버튼을 사용하세요.
 
 ## 주요 기능
 
@@ -132,7 +138,7 @@ sudo sh server/install.sh /etc/pcremote/fullchain.pem /etc/pcremote/privkey.pem
 
 ## 빌드 및 테스트
 
-Windows x64와 .NET 8 SDK를 사용합니다. 기본 빌드는 두 실행 파일과 SHA-256 목록을 `release/v0.4.6/`에 생성합니다.
+Windows x64와 .NET 8 SDK를 사용합니다. 기본 빌드는 두 실행 파일과 SHA-256 목록을 `release/v0.4.8/`에 생성합니다.
 
 ```powershell
 .\build.ps1

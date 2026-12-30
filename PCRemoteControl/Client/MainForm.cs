@@ -92,6 +92,12 @@ sealed class MainForm : Form
     readonly ToolTip transferTip = new();
     FileTransferClient? fileClient;
     FileTransferForm? fileForm;
+    ClipboardSync? clipboard;
+    readonly System.Windows.Forms.Timer clipboardTimer = new() { Interval = 120 };
+    async Task PushClipboard()
+    {
+        if (paired && clipboard?.Exchange() is object packet) await Send(packet);
+    }
     string? fileSession;
     string? desktopEpoch;
     bool serviceTarget;
@@ -122,9 +128,11 @@ sealed class MainForm : Form
 
     public MainForm()
     {
-        Text = "PCRemoteControl v0.4.6 · HOST";
+        Text = "PCRemoteControl v0.4.8 · HOST";
         Size = new Size(1180, 780); MinimumSize = new Size(800, 500); KeyPreview = true;
         LoadSettings();
+        clipboardTimer.Tick += async (_, _) => await PushClipboard();
+        Disposed += (_, _) => clipboardTimer.Dispose();
         health.Tick += async (_, _) => { CheckFrameHealth(); await RecoverSession(); };
         health.Start();
         var passwordGroup = new FlowLayoutPanel { AutoSize = true, AutoSizeMode = AutoSizeMode.GrowAndShrink, WrapContents = false, Margin = Padding.Empty };
@@ -251,6 +259,7 @@ sealed class MainForm : Form
             { view.ResetZoom(); e.SuppressKeyPress = true; return; }
             if (e.KeyCode == Keys.F11) { ToggleFull(); e.SuppressKeyPress = true; return; }
             if (e.KeyCode == Keys.Escape && fullScreen) { ToggleFull(); e.SuppressKeyPress = true; return; }
+            if (CanInput && e.Control && e.KeyCode == Keys.V) _ = PushClipboard();
             if (CanInput) { e.SuppressKeyPress = true; await Send(new { type = "input", action = "key", key = (int)e.KeyCode, down = true, monitor = remoteMonitor, desktop_epoch = desktopEpoch }); }
         };
         KeyUp += async (_, e) =>
@@ -388,7 +397,7 @@ sealed class MainForm : Form
                 if (resuming && resumeToken == null) throw new LoginException("자동 재접속에는 v0.3.6 Relay가 필요합니다. 서버 연결을 다시 눌러 인증하세요.");
                 await c.Open(server.Text.Trim(), (int)port.Value,
                     new { type = "hello", role = "host", password = password.Text,
-                        id, name = Environment.MachineName, media = "relay-jpeg", file_transfer = FileProtocol.Version, resume_token = resumeToken, reconnect_attempts = (int)reconnectAttempts.Value },
+                        id, name = Environment.MachineName, media = "relay-jpeg", file_transfer = FileProtocol.Version, clipboard = ClipboardSync.Version, resume_token = resumeToken, reconnect_attempts = (int)reconnectAttempts.Value },
                     RequestEmailCode, token, automaticReconnect: resumeToken != null, connectAddress: connectAddress.Text);
                 resumeToken = c.ResumeToken;
                 connection = c; heartbeat.Start(); listing.Start(); UpdateControls();
@@ -536,6 +545,11 @@ sealed class MainForm : Form
                     fileClient = new FileTransferClient(fileSession!, (message, token) =>
                         fileConnection?.Send(message, token) ?? Task.FromException(new IOException("연결이 종료되었습니다.")));
                 }
+                if (ClipboardSync.Negotiate(m) is string clipboardId)
+                {
+                    clipboard = new(clipboardId);
+                    clipboardTimer.Start();
+                }
                 DiagnosticLog.Write("paired", "HOST");
                 UpdateControls();
                 status.Text = "원격접속됨 · TLS Relay 화면 전송 모드";
@@ -553,6 +567,9 @@ sealed class MainForm : Form
                     BeginRecovery();
                 else { FinishRemoteSession(); status.Text = "원격접속 종료 · 서버 연결 유지 중"; }
                 UpdateControls(); break;
+            case "clipboard" when paired:
+                clipboard?.Exchange(m);
+                break;
             case "file" when paired:
                 if (fileSession == null || !m.TryGetProperty("session", out var sessionId) || sessionId.GetString() != fileSession) break;
                 if (m.GetProperty("side").GetString() == "response") fileClient?.Receive(m);
@@ -619,6 +636,7 @@ sealed class MainForm : Form
     }
     void EndSession()
     {
+        clipboardTimer.Stop(); clipboard = null;
         fileForm?.SessionClosed(); fileForm = null;
         fileClient?.Dispose(); fileClient = null; fileSession = null;
         status.Indicator = Color.Gray;

@@ -6,7 +6,7 @@
 
 Ubuntu 22.04 이상에서 Python 3.10 이상과 표준 라이브러리를 사용합니다. 팀 도메인을 서버로 연결하고 해당 도메인의 신뢰할 수 있는 TLS 인증서와 개인 키를 준비하세요. TCP 51000을 HOST, TARGET, 인증 메일을 여는 브라우저에서 접근할 수 있도록 허용합니다. 같은 포트에서 TLS 앱 연결과 HTTPS 인증 화면을 제공합니다. HTTP 전용 프록시를 앞에 두면 앱 통신이 실패합니다.
 
-Ubuntu에 TeamPCRemoteControl.Relay-v1.0.0.tar.gz를 복사한 뒤 실행합니다.
+
 
     tar -xzf TeamPCRemoteControl.Relay-v1.0.0.tar.gz
     cd server

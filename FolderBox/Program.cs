@@ -1,4 +1,4 @@
-﻿using System.Diagnostics;
+using System.Diagnostics;
 using System.Security.Cryptography;
 using System.Drawing.Drawing2D;
 using Microsoft.Win32;
@@ -289,7 +289,35 @@ partial class Box:Form{
  catch{status.Text="탐색기 확인 실패 • 잠금 중단";throw;}
  finally{Enabled=true;busy=false;}
  pass.Clear();
- try{foreach(var j in jobs.OrderByDescending(x=>x.dir.Length))await Work("잠금 및 검증 중   "+j.dir,()=>{if(full)Vault.Seal(j.dir,j.key);else Vault.Lock(j.dir,j.key);});}
+ using var popup=new Form();
+ Style(popup,"FolderBox ? ?? ??",510,166);
+ popup.ControlBox=false;popup.ShowInTaskbar=false;popup.StartPosition=FormStartPosition.CenterParent;
+ var phase=L(popup,"?? ?? ?",22,12,380,36,12,true);
+ var percent=L(popup,"0%",406,12,82,36,14,true);
+ percent.TextAlign=ContentAlignment.MiddleRight;
+ var bar=Put(popup,new ProgressBar{Maximum=100,Style=ProgressBarStyle.Continuous},22,58,466,22);
+ var folder=L(popup,"",22,93,466,48);folder.UseMnemonic=false;
+ popup.Show(this);
+ bool ConfirmSpace(long need,long free)=>(bool)popup.Invoke(new Func<bool>(()=>
+ MessageBox.Show(popup,$"?? ? ?? ?? ?? {need:N0}???\n?? ??? ?? ?? {free:N0}???\n\n???? ?? ??? ??? ? ????. ?????????",
+ "?? ?? ??",MessageBoxButtons.YesNo,MessageBoxIcon.Warning,MessageBoxDefaultButton.Button2)==DialogResult.Yes));
+ try{
+ int completed=0;
+ foreach(var j in jobs.OrderByDescending(x=>x.dir.Length)){
+ folder.Text=j.dir;
+ void Report(int value,string stage){
+ popup.Invoke(new Action(()=>{
+ int overall=(completed*100+value)/jobs.Count;
+ phase.Text=$"{completed+1} / {jobs.Count}   {stage}";
+ bar.Value=overall;percent.Text=overall+"%";
+ }));
+ }
+ Report(0,"?? ?? ? ?? ??");
+ await Work("?? ? ?? ?   "+j.dir,()=>{
+ if(full)Vault.Seal(j.dir,j.key,Report,ConfirmSpace);else Vault.Lock(j.dir,j.key,Report,ConfirmSpace);
+ });
+ completed++;
+ }}
  finally{RefreshTree();}
  status.Text=jobs.Count+"개 폴더 잠금 완료";
  }catch(Exception ex){Error(ex);}}

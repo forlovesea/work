@@ -1,11 +1,11 @@
-﻿using System.Security.Cryptography;
+using System.Security.Cryptography;
 using System.Reflection;
 using System.Text;
 using System.IO.Compression;
 using System.Formats.Tar;
 using System.Globalization;
 
-static class Vault {
+static partial class Vault {
  public const string Marker="FolderBox.lockbox";
  static byte[] Kdf(string p,byte[] s)=>Rfc2898DeriveBytes.Pbkdf2(p,s,600000,HashAlgorithmName.SHA256,32);
  static byte[] Read(Stream f,int n){byte[] b=new byte[n]; f.ReadExactly(b);return b;}
@@ -116,14 +116,23 @@ static class Vault {
  yield return item;
  if(Directory.Exists(item))foreach(var child in Contents(item))yield return child;
  }}
- static void Match(ZipArchiveEntry e,string path,bool deleting){
+ static void Match(ZipArchiveEntry e,string path,bool deleting,Action<int> advance=null){
  if(Link(path))throw new IOException(path);
  using var f=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
  using var input=e.Open();
- if(!SHA256.HashData(f).SequenceEqual(SHA256.HashData(input)))throw new IOException("파일 변경 감지  "+path);
+ var pool=System.Buffers.ArrayPool<byte>.Shared;
+ var left=pool.Rent(131072);var right=pool.Rent(131072);
+ try{
+ int n;
+ while((n=f.Read(left,0,131072))>0){
+ if(input.ReadAtLeast(right.AsSpan(0,n),n,false)!=n||!left.AsSpan(0,n).SequenceEqual(right.AsSpan(0,n)))throw new IOException("?? ?? ??  "+path);
+ advance?.Invoke(n);
+ }
+ if(input.ReadByte()!=-1)throw new IOException("?? ?? ??  "+path);
+ }finally{pool.Return(left,true);pool.Return(right,true);}
  if(deleting)File.Delete(path);
  }
- public static void Seal(string dir,string key){
+ public static void Seal(string dir,string key,Action<int,string> report=null,Func<long,long,bool> confirmSpace=null){
  dir=Path.TrimEndingDirectorySeparator(Path.GetFullPath(dir));
  var dest=dir+Suffix;
  if(Directory.GetParent(dir)==null||Link(dir)||File.Exists(dest)||Directory.Exists(dest)
@@ -131,17 +140,7 @@ static class Vault {
  ||Path.GetFullPath(Path.GetTempPath()).StartsWith(dir+"\\",StringComparison.OrdinalIgnoreCase))
  throw new IOException("루트, 실행 또는 임시 경로이거나 잠금 파일이 이미 있습니다. "+dir);
  var items=Contents(dir).ToArray();
- using var zip=Temp();Pack(zip,dir,items,1);Save(zip,dest,key);
- using var guard=File.OpenRead(dest);
- zip.Position=0;using var z=new ZipArchive(zip,ZipArchiveMode.Read);
- if(items.Length!=z.Entries.Count)throw new InvalidDataException();
- foreach(bool del in new[]{false,true})
- for(int i=items.Length-1;i>=0;i--){
- var entry=z.Entries[i];var path=items[i];
- if(entry.FullName.EndsWith('/')){if(del)Directory.Delete(path,false);}
- else Match(entry,path,del);
- }
- Directory.Delete(dir,false);
+ LockItems(dir,dest,key,items,true,report,confirmSpace);
  }
  public static string Destination(string file){
  var name=Path.GetFileNameWithoutExtension(file);
@@ -159,21 +158,13 @@ static class Vault {
  Directory.Move(stage,dir);
  }catch{throw new IOException("복원 실패. 잠금 파일을 유지했습니다. 임시 복원 위치를 확인하세요. "+stage);}
  }
- public static void Lock(string root,string pass){
+ public static void Lock(string root,string pass,Action<int,string> report=null,Func<long,long,bool> confirmSpace=null){
  var target=Path.Combine(root,Marker);
  if(File.Exists(target)||Link(root))throw new Exception("이미 잠겼거나 연결된 폴더입니다. "+root);
  var files=Walk(root,false,[],[]).ToArray();
 
- using var zip=Temp();Pack(zip,root,files,1);Save(zip,target,pass);
- 
- zip.Position=0;using var z=new ZipArchive(zip,ZipArchiveMode.Read);
- foreach(var entry in z.Entries){
- string path=Path.Combine(root,entry.Name);
- using var stream=entry.Open();
- using var orig=new FileStream(path,FileMode.Open,FileAccess.Read,FileShare.Read|FileShare.Delete);
- if(!SHA256.HashData(stream).SequenceEqual(SHA256.HashData(orig)))throw new Exception("변경된 파일은 유지했습니다. "+path);
- File.Delete(path);
- }}
+ LockItems(root,target,pass,files,false,report,confirmSpace);
+ }
  public static void Restore(Stream s,string dir){
  s.Position=0;using var z=new ZipArchive(s,ZipArchiveMode.Read,true);
  foreach(var e in z.Entries){

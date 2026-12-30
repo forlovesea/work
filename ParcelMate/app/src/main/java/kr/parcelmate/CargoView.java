@@ -11,7 +11,8 @@ final class CargoView extends View {
     private final Path face=new Path();
     private final ArrayList<String> names=new ArrayList<>();
     private final ArrayList<Integer> counts=new ArrayList<>();
-    private int total,step;
+    private int rows,columns;
+    private float labelSize,unit;
     private Vehicle.Layout layout=Vehicle.Layout.VAN;
     private Vehicle.Floor floor;
     private boolean perspective;
@@ -23,33 +24,19 @@ final class CargoView extends View {
         Collections.reverse(names);
         for(String name:names){
             int n=groups.get(name).size();
-            counts.add(n);total+=n;
+            counts.add(n);
         }
         paint.setTypeface(Typeface.DEFAULT_BOLD);
         paint.setTextAlign(Paint.Align.CENTER);
-        setStep(count()-1);
+        setContentDescription("차량 안쪽부터 입구까지 "+String.join(", ",names));
     }
 
     int count(){return names.size();}
-    void setStep(int index){
-        step=index;
-        setContentDescription(stepLabel());
-        invalidate();
-    }
-
-    String stepLabel(){
-        if(step<0)return "배정된 그룹이 없습니다.";
-        String result=(step+1)+" / "+count()+"  ·  "+names.get(step)+"그룹 "+counts.get(step)+"개";
-        if(floor==null)return result;
-        int start=0;
-        for(int i=step+1;i<count();i++)start+=counts.get(i);
-        float unit=floor.depth/(10f*total);
-        return result+"\n입구에서 약 "+Math.round(start*unit)+"~"+Math.round((start+counts.get(step))*unit)+" cm";
-    }
+    private int rowCount(int row){return Math.min(columns,count()-row*columns);}
 
     void setVehicle(Vehicle.Layout value,Vehicle.Floor size){
         layout=value;floor=size;
-        setStep(step);requestLayout();
+        invalidate();requestLayout();
     }
     void setPerspective(boolean value){
         perspective=value;requestLayout();invalidate();
@@ -61,15 +48,31 @@ final class CargoView extends View {
     private float y(float a,float b,float z){return oy+scale*(perspective?.34f*a+.59f*b-.73f*z:b);}
 
     @Override protected void onMeasure(int w,int h){
-        int pixels=MeasureSpec.getSize(w);
+        float dp=getResources().getDisplayMetrics().density;
+        int pixels=Math.max(MeasureSpec.getSize(w),Math.round(dp*230));
         width=floor==null?268-2*layout.inset:floor.width;
         depth=floor==null?layout.depth:floor.depth;
         float span=perspective?.87f*width+.5f*depth:width;
         float rise=perspective?.34f*width+.59f*depth+.28f*width:depth;
-        scale=Math.min(242/span,340/rise);
+        // Keep the floor aspect ratio. Choose a grid that leaves room for every label.
+        columns=1;float minimum=Float.MAX_VALUE;
+        paint.setTextSize(13);
+        float badge=23;
+        for(String name:names)badge=Math.max(badge,paint.measureText(name)+10);
+        int n=Math.max(1,count());
+        for(int cols=1;cols<=n;cols++){
+            int lines=(n+cols-1)/cols;
+            float required=Math.max(cols*badge/(width*(perspective?.87f:1)),lines*23/(depth*(perspective?.59f:1)));
+            if(required<minimum){minimum=required;columns=cols;}
+        }
+        rows=(n+columns-1)/columns;
+        float fit=Math.min(242/span,340/rise);
+        unit=Math.max(pixels/300f,dp*minimum/fit);
+        scale=fit;
+        labelSize=Math.min(16,13*dp/unit);
         ox=(300-span*scale)/2+(perspective?.5f*depth*scale:0);
         oy=perspective?40+.28f*width*scale:76;
-        setMeasuredDimension(pixels,Math.round(pixels/300f*(rise*scale+(perspective?98:136))));
+        setMeasuredDimension(Math.round(unit*300),Math.round(unit*(rise*scale+(perspective?98:136))));
     }
 
     private void caption(Canvas c,String text,float a,float b,float size,int color){
@@ -101,7 +104,7 @@ final class CargoView extends View {
         if(s<=0)return;
         c.scale(s,s);
         float bottom=getHeight()/s;
-        caption(c,"▲  차량 앞쪽",150,16,15,NAVY);
+        caption(c,"▲  차량 앞쪽",150,16,labelSize,NAVY);
         if(!perspective){
             paint.setColor(NAVY);
             c.drawRoundRect(ox-12,34,300-ox+12,bottom-40,18,18,paint);
@@ -121,44 +124,41 @@ final class CargoView extends View {
                 block(c,0,line,width,line+1/scale,0,0xffa3bbc5);
             }
         }
-        int loaded=0;
-        for(int i=0;i<=step;i++){
-            int n=counts.get(i);
-            float b=depth*loaded/total;
-            loaded+=n;
-            float d=depth*loaded/total;
-            float gap=Math.min(2/scale,(d-b)*.08f);
-            float z=perspective?width*.15f:0;
-            int color=i==count()-1?GREEN:(i%2==0?0xff386592:0xff217d89);
-            int pieces=perspective?Math.min(3,n):1;
-            for(int j=0;j<pieces;j++){
-                float a=width*j/pieces+gap,r=width*(j+1)/pieces-gap;
-                block(c,a,b+gap,r,d-gap,z,color);
-                if(perspective && (d-b)*scale>8){
-                    float mid=(a+r)/2;
-                    block(c,mid-width*.014f,b+gap,mid+width*.014f,d-gap,z,shade(color,1.3f));
+        float cellDepth=depth/rows;
+        float z=perspective?Math.min(width*.15f,cellDepth*.42f):0;
+        // Draw the whole load, back to front, then overlay all group labels.
+        for(int pass=0;pass<2;pass++){
+            for(int i=0;i<count();i++){
+                int row=i/columns,col=i%columns;
+                float cellWidth=width/rowCount(row);
+                float a=col*cellWidth,b=row*cellDepth;
+                float gap=Math.min(2/scale,Math.min(cellWidth,cellDepth)*.07f);
+                boolean first=i==count()-1;
+                if(pass==0){
+                    int color=first?GREEN:((row+col)%2==0?0xff386592:0xff217d89);
+                    block(c,a+gap,b+gap,a+cellWidth-gap,b+cellDepth-gap,z,color);
+                    if(perspective){
+                        float strip=a+cellWidth*.22f;
+                        block(c,strip,b+gap,strip+cellWidth*.07f,b+cellDepth-gap,z,shade(color,1.35f));
+                    }
+                }else{
+                    float cx=x(a+cellWidth/2,b+cellDepth/2);
+                    float cy=y(a+cellWidth/2,b+cellDepth/2,z);
+                    float available=cellWidth*scale*(perspective?.87f:1);
+                    String name=names.get(i),full=name+"그룹 "+counts.get(i)+"개";
+                    paint.setTextSize(labelSize);
+                    String label=paint.measureText(full)+labelSize*1.3f<available?full:name;
+                    float half=paint.measureText(label)/2+labelSize*.3f;
+                    float height=labelSize*.73f;
+                    paint.setColor(first?0xffffd378:0xf0102f3c);
+                    c.drawRoundRect(cx-half,cy-height,cx+half,cy+height,height*.55f,height*.55f,paint);
+                    caption(c,label,cx,cy,labelSize,first?NAVY:WHITE);
                 }
             }
-        }
-        if(perspective){
-            block(c,width,0,width+rim,depth,width*.035f,0xff46667a);
-            block(c,-rim,depth,width+rim,depth+rim,width*.025f,NAVY);
-        }
-        // Draw labels last so the selected group remains readable even in a dense load.
-        loaded=0;
-        for(int i=0;i<=step;i++){
-            int n=counts.get(i);
-            float mid=depth*(loaded+n*.5f)/total;
-            loaded+=n;
-            float room=depth*n/total*scale*(perspective?.59f:1);
-            if(room<19 && i!=step)continue;
-            float cx=x(width*.5f,mid),cy=y(width*.5f,mid,perspective?width*.15f:0);
-            String label=names.get(i)+(room>=24 && width*scale>122?"그룹 "+n+"개":"");
-            paint.setTextSize(14);
-            float half=paint.measureText(label)/2+7;
-            paint.setColor(i==step?0xffffd378:0xdf102f3c);
-            c.drawRoundRect(cx-half,cy-10,cx+half,cy+10,6,6,paint);
-            caption(c,label,cx,cy,14,i==step?NAVY:WHITE);
+            if(pass==0 && perspective){
+                block(c,width,0,width+rim,depth,width*.035f,0xff46667a);
+                block(c,-rim,depth,width+rim,depth+rim,width*.025f,NAVY);
+            }
         }
         String door=switch(layout){
             case BED -> "적재함 뒤쪽";
@@ -166,6 +166,6 @@ final class CargoView extends View {
             case BUS -> "수하물칸 입구";
             default -> "트렁크 문";
         };
-        caption(c,door+"  ▼",150,bottom-19,15,NAVY);
+        caption(c,door+"  ▼",150,bottom-19,labelSize,NAVY);
     }
 }

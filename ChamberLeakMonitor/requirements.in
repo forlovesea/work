@@ -1,0 +1,11 @@
+python-kasa==0.7.7
+jsonschema
+pyserial
+pytest
+PySide6
+paho-mqtt
+opencv-python-headless
+fastapi
+uvicorn
+httpx
+pyinstaller

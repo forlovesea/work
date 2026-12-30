@@ -12,6 +12,22 @@ public final class Routes {
         }
         public boolean completed(){return done>0&&!photo.isEmpty();}
     }
+    /** Map selection is independent of camera position and zoom. Null means all groups. */
+    public static final class MapStops {
+        private final List<Box> all;
+        private List<Box> active;
+        public MapStops(List<Box> stops){
+            all=Collections.unmodifiableList(new ArrayList<>(stops));
+            active=all;
+        }
+        public List<Box> current(){return active;}
+        public void select(String group){
+            if(group==null){active=all;return;}
+            List<Box> matches=new ArrayList<>();
+            for(Box b:all)if(group.equals(b.group))matches.add(b);
+            if(!matches.isEmpty())active=Collections.unmodifiableList(matches);
+        }
+    }
     public static String number(String id){
         return id.matches("[0-9][0-9 -]{6,30}[0-9]")?id.replace("-","").replace(" ",""):id;
     }
@@ -22,6 +38,9 @@ public final class Routes {
         return null;
     }
     public static boolean valid(double x,double y){return Math.abs(x)<=85&&Math.abs(y)<=180&&(x!=0||y!=0);}
+    public static String gpsDistance(double meters){
+        return "g: "+(meters<1000?Math.round(meters)+" m":String.format(Locale.KOREA,"%.1f km",meters/1000));
+    }
     public static double dist(double x,double y,double a,double b){
         double u=Math.sin(Math.toRadians(a-x)/2),v=Math.sin(Math.toRadians(b-y)/2);
         return 12742000*Math.asin(Math.min(1,Math.sqrt(u*u+Math.cos(Math.toRadians(x))*Math.cos(Math.toRadians(a))*v*v)));

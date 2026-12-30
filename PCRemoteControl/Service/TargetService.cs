@@ -7,7 +7,8 @@ sealed class TargetService
     readonly ServiceWatchdog watchdog = new();
     FileTransferServer? files;
     string? fileSession;
-    void ResetFiles() { files?.Dispose(); files = null; fileSession = null; }
+    string? clipboardId;
+    void ResetFiles() { clipboardId = null; files?.Dispose(); files = null; fileSession = null; }
     readonly SessionReconnect recovery = new();
     WorkerBroker worker = null!;
     bool sessionOpen, paired, ending;
@@ -75,7 +76,7 @@ sealed class TargetService
                 {
                     using var connection = new Connection();
                     await connection.Open(config.Server, config.Port,
-                        new { type = "hello", role = "target", id = config.Id, name = config.Name, media = "relay-jpeg", file_transfer = FileProtocol.Version, device_key = key,
+                        new { type = "hello", role = "target", id = config.Id, name = config.Name, media = "relay-jpeg", file_transfer = FileProtocol.Version, clipboard = ClipboardSync.Version, device_key = key,
                             reconnect_attempts = config.ReconnectAttempts }, _ => null, token, deviceAuthentication: true,
                         connectAddress: config.ConnectAddress);
                     DiagnosticLog.Write("service", "TARGET authenticated; awaiting HOST");
@@ -135,7 +136,7 @@ sealed class TargetService
                     string? type = message.GetProperty("type").GetString();
                     if (type == "paired")
                     {
-                        ResetFiles(); ending = false; paired = sessionOpen = true; recovery.Reset();
+                        ResetFiles(); clipboardId = ClipboardSync.Negotiate(message); ending = false; paired = sessionOpen = true; recovery.Reset();
                         if (message.TryGetProperty("file_transfer", out var capability) && capability.GetString() == FileProtocol.Version &&
                             message.TryGetProperty("file_session", out var identity) && Guid.TryParseExact(identity.GetString(), "N", out _))
                         {
@@ -152,6 +153,11 @@ sealed class TargetService
                         if (sessionOpen && message.TryGetProperty("reason", out var reason) && reason.GetString() == "connection_lost") BeginRecovery();
                         else await FinishSession();
                         catalog = null;
+                    }
+                    else if (type == "clipboard" && paired && clipboardId != null &&
+                        message.GetProperty("session").GetString() == clipboardId)
+                    {
+                        await worker.Request(new { action = "clipboard", session = clipboardId, packet = message }, token);
                     }
                     else if (type == "file" && paired && fileSession != null &&
                         message.GetProperty("session").GetString() == fileSession && message.GetProperty("side").GetString() == "request")
@@ -225,6 +231,12 @@ sealed class TargetService
                             height = result.GetProperty("height"), nearly_black = result.GetProperty("nearly_black"),
                             monitor = result.GetProperty("selected_monitor"), desktop_epoch = result.GetProperty("desktop_epoch"),
                             cursor_shape = result.GetProperty("cursor_shape") }, token);
+                        if (clipboardId != null)
+                        {
+                            var reply = await worker.Request(new { action = "clipboard", session = clipboardId }, token);
+                            if (reply.TryGetProperty("packet", out var packet) && packet.ValueKind == JsonValueKind.Object)
+                                await connection.Send(packet, token);
+                        }
                         lastError = null; captureAt = Environment.TickCount64 + (files?.IsBusy == true ? 500 : 150);
                     }
                     catch (Exception ex) when (!token.IsCancellationRequested)

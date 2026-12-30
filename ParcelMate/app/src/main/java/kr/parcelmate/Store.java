@@ -11,7 +11,7 @@ class Store{
     int radius=250,mode;
     String day="",phase="ready",selected="",pending="";
     double x,y;
-    boolean tiles=false;
+    boolean tiles=true;
     final AtomicFile file;
     Store(Context c,String name){file=new AtomicFile(new File(c.getFilesDir(),name+".json"));}
     void load()throws Exception{
@@ -19,7 +19,7 @@ class Store{
         JSONObject o=new JSONObject(new String(file.readFully(),"UTF-8"));
         first=o.getLong("first");end=o.getLong("end");dispatch=o.getLong("dispatch");leg=o.getLong("leg");
         radius=o.getInt("radius");mode=o.getInt("mode");day=o.getString("day");phase=o.getString("phase");
-        selected=o.getString("selected");pending=o.getString("pending");x=o.getDouble("x");y=o.getDouble("y");tiles=o.optBoolean("tiles");
+        selected=o.getString("selected");pending=o.getString("pending");x=o.getDouble("x");y=o.getDouble("y");tiles=o.optBoolean("roadMapEnabled",true);
         boxes=unpack(o.getJSONArray("boxes"));list=unpack(o.getJSONArray("list"));
     }
     static LinkedHashMap<String,Box> unpack(JSONArray all)throws JSONException{
@@ -36,7 +36,7 @@ class Store{
         return all;
     }
     void save()throws Exception{
-        JSONObject o=new JSONObject().put("first",first).put("end",end).put("dispatch",dispatch).put("leg",leg).put("radius",radius).put("mode",mode).put("day",day).put("phase",phase).put("selected",selected).put("pending",pending).put("x",x).put("y",y).put("tiles",tiles).put("boxes",pack(boxes.values())).put("list",pack(list.values()));
+        JSONObject o=new JSONObject().put("first",first).put("end",end).put("dispatch",dispatch).put("leg",leg).put("radius",radius).put("mode",mode).put("day",day).put("phase",phase).put("selected",selected).put("pending",pending).put("x",x).put("y",y).put("roadMapEnabled",tiles).put("boxes",pack(boxes.values())).put("list",pack(list.values()));
         byte[] data=o.toString().getBytes("UTF-8");FileOutputStream out=file.startWrite();
         try{out.write(data);file.finishWrite(out);}catch(Exception e){file.failWrite(out);throw e;}
     }

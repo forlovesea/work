@@ -32,7 +32,7 @@ if($Public){
    $sec=Get-Content $secret | ConvertTo-SecureString
    $env:PARCELMATE_STORE=[System.Net.NetworkCredential]::new('', $sec).Password
   }
-  $apk='release\ParcelMate-1.6.0-r2.apk'
+  $apk='release\ParcelMate-1.6.1.apk'
   & apksigner.bat sign --ks $key --ks-pass env:PARCELMATE_STORE --out $apk $unsigned
   Assert-Success
  }finally{$env:PARCELMATE_STORE=$null}
@@ -42,7 +42,7 @@ if(!(Test-Path ".local\debug.jks")){
  & keytool -genkeypair -keystore .local\debug.jks -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=ParcelMate Local Development"
  Assert-Success
 }
-$apk='release\ParcelMate-1.6.0-r2-dev.apk'
+$apk='release\ParcelMate-1.6.1-dev.apk'
 & apksigner.bat sign --ks .local\debug.jks --ks-pass pass:android --out $apk $unsigned
 Assert-Success
 }

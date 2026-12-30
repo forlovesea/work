@@ -1,0 +1,50 @@
+[
+  {
+    "output": "ON",
+    "watts": 45.2,
+    "quality": "VALID",
+    "meter_quality": "VALID",
+    "meter_observed_at": "2026-12-30T01:30:14Z",
+    "last_watts": 45.2
+  },
+  {
+    "output": "OFF",
+    "quality": "VALID",
+    "watts": 0.0,
+    "meter_quality": "VALID",
+    "meter_observed_at": "2026-12-30T01:30:16Z",
+    "last_watts": 0.0
+  },
+  {
+    "output": "ON",
+    "quality": "VALID",
+    "watts": null,
+    "meter_quality": "UNAVAILABLE",
+    "meter_observed_at": "2026-12-30T01:30:14Z",
+    "last_watts": 45.2
+  },
+  {
+    "output": "ON",
+    "quality": "VALID",
+    "watts": null,
+    "meter_quality": "UNKNOWN",
+    "meter_observed_at": "2026-12-30T01:30:14Z",
+    "last_watts": 45.2
+  },
+  {
+    "output": "ON",
+    "quality": "VALID",
+    "watts": null,
+    "meter_quality": "STALE",
+    "meter_observed_at": "2026-12-30T01:30:14Z",
+    "last_watts": 45.2
+  },
+  {
+    "output": "ON",
+    "quality": "VALID",
+    "watts": null,
+    "meter_quality": "UNSUPPORTED",
+    "meter_observed_at": "2026-12-30T01:30:14Z",
+    "last_watts": 45.2
+  }
+]

@@ -134,6 +134,7 @@ sealed class FileTransferForm : Form
         foreach (var entry in page.Entries)
         {
             var item = new ListViewItem(entry.Directory ? "[폴더] " + entry.Name : entry.Name) { Tag = entry };
+            if (entry.Directory) item.ForeColor = Color.FromArgb(255, 210, 112);
             item.SubItems.Add(entry.Directory ? "—" : SizeText(entry.Size)); item.SubItems.Add(entry.ModifiedUtc.ToLocalTime().ToString("yyyy-MM-dd HH:mm"));
             entries.Items.Add(item);
         }

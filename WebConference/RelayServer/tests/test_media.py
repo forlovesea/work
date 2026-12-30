@@ -87,11 +87,13 @@ async def test_real_webrtc_relay_audio_video_and_floor_switch():
     try:
         await publisher.setLocalDescription(await publisher.createOffer())
         answer = await hub.publish(room, host, publisher.localDescription.sdp)
+        assert "a=setup:passive" in answer["sdp"].splitlines()
         await publisher.setRemoteDescription(RTCSessionDescription(**answer))
         subscriber.addTransceiver("audio", direction="recvonly")
         subscriber.addTransceiver("video", direction="recvonly")
         await subscriber.setLocalDescription(await subscriber.createOffer())
         answer = await hub.subscribe(room, guest, host.id, subscriber.localDescription.sdp)
+        assert "a=setup:passive" in answer["sdp"].splitlines()
         await subscriber.setRemoteDescription(RTCSessionDescription(**answer))
         frame = await asyncio.wait_for(received["video"].recv(), 15)
         assert frame.width == 640 and frame.height == 480

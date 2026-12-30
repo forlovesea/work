@@ -53,6 +53,17 @@ def candidate_summary(sdp):
     return ",".join(f"{kind}:{count}" for kind, count in counts.items())
 
 
+async def set_media_answer(pc, offer, tag):
+    answer = await pc.createAnswer()
+    roles = {line for line in offer.splitlines() if line.startswith("a=setup:")}
+    if roles == {"a=setup:actpass"}:
+        answer.sdp = re.sub(r"(?m)^a=setup:active(?=\r?$)", "a=setup:passive", answer.sdp)
+    await pc.setLocalDescription(answer)
+    local = pc.localDescription.sdp
+    media_log.info("%s answer=%s passive=%s", tag, candidate_summary(local),
+                   "a=setup:passive" in local.splitlines())
+
+
 def monitor_media(pc, direction, offer):
     tag = f"moa-media {direction} {secrets.token_hex(4)}"
     media_log.info("%s offer=%s", tag, candidate_summary(offer))
@@ -72,7 +83,16 @@ def monitor_media(pc, direction, offer):
         media_log.info("%s ice=%s dtls=%s pc=%s", tag, pc.iceConnectionState,
                        ",".join(states) or "none", pc.connectionState)
 
-    timeout = asyncio.get_running_loop().call_later(20, changed)
+    async def stalled():
+        await asyncio.sleep(20)
+        changed()
+        stats = await pc.getStats()
+        for report in stats.values():
+            if report.type == "transport":
+                media_log.info("%s transport sent=%d received=%d", tag,
+                               report.bytesSent, report.bytesReceived)
+
+    timeout = asyncio.create_task(stalled())
     return tag
 
 
@@ -218,8 +238,7 @@ class Hub:
 
         try:
             await pc.setRemoteDescription(RTCSessionDescription(sdp=sdp, type="offer"))
-            await pc.setLocalDescription(await pc.createAnswer())
-            media_log.info("%s answer=%s", tag, candidate_summary(pc.localDescription.sdp))
+            await set_media_answer(pc, sdp, tag)
             p.ready = True
             await self.state(room)
             return {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type}
@@ -243,8 +262,7 @@ class Hub:
             for source in target.tracks.values():
                 pc.addTrack(SubscriptionTrack(self.relay, source))
             self.route_media(room, p)
-            await pc.setLocalDescription(await pc.createAnswer())
-            media_log.info("%s answer=%s", tag, candidate_summary(pc.localDescription.sdp))
+            await set_media_answer(pc, sdp, tag)
             return {"sdp": pc.localDescription.sdp, "type": pc.localDescription.type}
         except Exception:
             p.subscriptions.pop(target_id, None)

@@ -75,19 +75,42 @@ function resetQualityMonitor() {
   $("network-label").textContent = "통신 측정 중";
   $("network-metrics").textContent = "미디어 연결 후 약 3초마다 측정합니다.";
 }
+function mediaStatus(pc) {
+  if (["failed", "closed", "disconnected"].includes(pc.connectionState) ||
+      ["failed", "closed", "disconnected"].includes(pc.iceConnectionState)) return "끊김";
+  if (pc.connectionState === "connected" ||
+      (!pc.connectionState && ["connected", "completed"].includes(pc.iceConnectionState))) return "연결";
+  return "대기";
+}
+function describeMedia(publisher, receivers, servers, elapsed) {
+  const sending = mediaStatus(publisher);
+  const connected = receivers.filter(pc => mediaStatus(pc) === "연결").length;
+  const turn = servers.some(server => [server.urls].flat().some(url => /^turns?:/i.test(url)));
+  const detail = `송신 ${sending} · 수신 ${connected}/${receivers.length} · TURN ${turn ? "설정됨" : "미설정"}`;
+  let issue = "";
+  if (sending === "끊김") issue = "송신 연결 끊김";
+  else if (sending === "대기") issue = elapsed >= 15000 ? "송신 연결 지연" : "미디어 연결 중";
+  else if (receivers.some(pc => mediaStatus(pc) === "끊김")) issue = "수신 연결 끊김";
+  else if (connected < receivers.length && elapsed >= 15000) issue = "수신 연결 대기";
+  return { detail, issue };
+}
+let mediaStarted = 0;
 async function sampleQuality() {
   if (qualityBusy || !state.publisher || state.leaving) return;
   qualityBusy = true;
   const generation = qualityGeneration, publisher = state.publisher;
   const connections = [publisher, ...state.peers.values()];
   try {
+    const path = describeMedia(publisher, connections.slice(1), state.session.ice_servers || [], performance.now() - mediaStarted);
+    if ($("network-path")) $("network-path").textContent = path.detail;
+    if (path.issue) $("network-label").textContent = path.issue;
     const samples = await Promise.all(connections.map(pc => qualitySampler.read(pc).catch(() => ({ level: 0 }))));
     if (generation !== qualityGeneration || publisher !== state.publisher) return;
     // A single failed remote connection should not disable every other participant.
     const known = samples.filter((s, i) => s.level > 0 && (!i || !s.disconnected));
     const level = known.length ? Math.min(...known.map(s => s.level)) : 0;
     $("network-quality").dataset.level = String(level);
-    $("network-label").textContent = level ? `${MoaQuality.labels[level]} ${level}/5` : "통신 측정 중";
+    $("network-label").textContent = level ? `${MoaQuality.labels[level]} ${level}/5` : "연결됨 · 통계 대기";
     const max = key => { const a = samples.map(s => s[key]).filter(v => typeof v === "number" && Number.isFinite(v)); return a.length ? Math.max(...a) : null; };
     const format = (value, unit) => value === null ? "측정값 없음" : `${value.toFixed(unit === "%" ? 1 : 0)}${unit}`;
     $("network-metrics").textContent = `왕복 지연 ${format(max("rtt"), "ms")} · 손실 ${format(max("loss"), "%")} · 지터 ${format(max("jitter"), "ms")}${samples.some(s => s.disconnected) ? " · 미디어 연결 끊김" : ""}${known.length < samples.length ? " · 일부 경로 측정 중" : ""}`;
@@ -95,6 +118,7 @@ async function sampleQuality() {
     const limit = videoPolicy.update(level, samples[0].outgoing, smallRoom);
     if (!limit) $("network-label").textContent = "음성 우선 · 영상 일시 중지";
     else if (limit === 1) $("network-label").textContent += " · 영상 1개";
+    if (path.issue) $("network-label").textContent = path.issue;
     if (qualityMode === "auto") autoProfile.update(samples[0], smallRoom && level === 5 && limit === 4 && !state.shareTrack);
     if (limit !== reportedLimit || qualityApplied !== cameraProfile()) await applyCameraQuality();
     if (generation !== qualityGeneration || limit === reportedLimit) return;
@@ -112,6 +136,7 @@ async function sampleQuality() {
 $("audio-only-ok").onclick = () => { $("audio-only-notice").hidden = true; };
 function startQualityMonitor() {
   resetQualityMonitor();
+  mediaStarted = performance.now();
   qualityTimer = setInterval(() => { sampleQuality().catch(() => {}); }, 3000);
   sampleQuality().catch(() => {});
 }
@@ -431,6 +456,7 @@ async function publish() {
   for (const track of state.local.getTracks()) pc.addTrack(track, state.local);
   pc.onconnectionstatechange = () => { if (pc.connectionState === "failed") toast("미디어 연결 실패 · 서버의 UDP 방화벽과 TURN 설정을 확인한 후 다시 입장하세요."); };
   await negotiate(pc, "publish");
+  startQualityMonitor();
   const audio = pc.getSenders().find(s => s.track?.kind === "audio");
   if (audio) {
     const params = audio.getParameters();
@@ -441,7 +467,6 @@ async function publish() {
     }
     await audio.setParameters(params).catch(() => {});
   }
-  startQualityMonitor();
   await applyCameraQuality();
 }
 const retryTimers = new Map();

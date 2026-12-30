@@ -60,6 +60,15 @@ def main():
                 page.locator('#pref-camera').check()
                 page.locator('#enter').click()
                 page.wait_for_function("state.publisher?.connectionState==='connected'",timeout=30000)
+                assert page.evaluate('''() => {
+                  const waiting = {connectionState:"connecting", iceConnectionState:"checking"};
+                  const connected = {connectionState:"connected"};
+                  const stalled = describeMedia(waiting, [waiting], [], 16000);
+                  const receiving = describeMedia(connected, [waiting], [{urls:["turns:example.org"]}], 20000);
+                  return stalled.issue === "송신 연결 지연" && stalled.detail.includes("TURN 미설정") &&
+                    receiving.issue === "수신 연결 대기" && receiving.detail.includes("TURN 설정됨") &&
+                    !describeMedia(connected, [connected], [], 20000).issue;
+                }''')
                 expect(page.locator('#camera-quality')).to_have_value('auto')
                 page.wait_for_function("document.querySelector('#network-quality').dataset.level !== '0'",timeout=20000)
                 # Actual getStats + aiortc connection above; deterministic adaptation below.

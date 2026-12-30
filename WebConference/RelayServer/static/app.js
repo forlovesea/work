@@ -155,7 +155,13 @@ async function api(path, data, token, timeout = 15000) {
   const headers = {}; if (data) headers["Content-Type"] = "application/json";
   if (token) headers.Authorization = `Bearer ${token}`;
   const res = await fetch(serverURL() + path, { method: data ? "POST" : "GET", headers, body: data ? JSON.stringify(data) : undefined, signal: AbortSignal.timeout(timeout) });
-  if (!res.ok) { const err = await res.json().catch(() => ({})); const error = new Error(typeof err.detail === "string" ? err.detail : `요청 실패 (${res.status})`); error.status = res.status; throw error; }
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    const error = new Error(typeof err.detail === "string" ? err.detail : `요청 실패 (${res.status})`);
+    error.status = res.status;
+    error.retryAfter = Number(res.headers.get("Retry-After"));
+    throw error;
+  }
   return res;
 }
 async function checkServer() {
@@ -206,12 +212,14 @@ function updateApprovalControls() {
   $("request-approval").textContent = state.approvalSending ? "전송 중…" : status === "pending" ? "승인 대기 중" : status === "approved" ? "인증완료" : "이메일 인증";
   const messages = {pending: "Master에게 인증 요청을 보냈습니다. 승인을 기다려 주세요. 승인 여부를 자동으로 확인합니다.", approved: "Master 인증이 완료되었습니다. 새 회의 시작하기를 눌러 주세요.", rejected: "Master가 요청을 거절했습니다. 정보를 확인한 후 다시 요청하세요.", expired: "인증 유효 시간이 지났습니다. 다시 인증을 요청하세요.", used: "사용된 승인입니다. 새 회의를 만들려면 다시 인증을 요청하세요."};
   $("approval-status").textContent = !state.config ? "서버 연결 후 인증을 요청할 수 있습니다." : !state.config.master_email_ready && required ? "Master 이메일 발송 설정이 필요합니다. 서버 관리자에게 문의하세요." : messages[status] || "이름과 연락처를 입력한 뒤 이메일 인증을 눌러 주세요.";
+  if (!status && state.approvalLimit) $("approval-status").textContent = state.approvalLimit;
   $("enter").disabled = state.busy || (state.create && (!state.config || (required && !approvalValid())));
 }
 function saveApproval() {
   try { if (state.approval) sessionStorage.setItem("moa-host-approval", JSON.stringify(state.approval)); else sessionStorage.removeItem("moa-host-approval"); } catch (_) { /* Private mode */ }
 }
 function resetApproval() {
+  state.approvalLimit = null;
   clearTimeout(state.approvalTimer); state.approval = null; saveApproval(); updateApprovalControls();
 }
 async function pollApproval() {
@@ -233,12 +241,18 @@ async function requestApproval() {
   if (state.approvalSending) return;
   if (!$("name").reportValidity() || !$("contact").reportValidity() || $("phone")?.reportValidity() === false) return;
   const name = $("name").value.trim(), contact = hostContact(), server = serverURL();
+  state.approvalLimit = null;
   state.approvalSending = true; updateApprovalControls();
   try {
     const result = await (await api("/api/host-approvals", {name, contact}, null, 60000)).json();
     if (name !== $("name").value.trim() || contact !== hostContact() || server !== serverURL()) return;
     state.approval = {...result, name, contact, server}; saveApproval();
     clearTimeout(state.approvalTimer); pollApproval();
+  } catch (error) {
+    if (error.status !== 429 || !(error.retryAfter > 0)) throw error;
+    if (contact !== hostContact() || server !== serverURL()) return;
+    const retryAt = new Date(Date.now() + error.retryAfter * 1000).toLocaleTimeString("ko-KR");
+    state.approvalLimit = error.message.split(". ")[0] + ` · ${retryAt}부터 다시 요청할 수 있습니다.`;
   } finally { state.approvalSending = false; updateApprovalControls(); }
 }
 function masterValid() {

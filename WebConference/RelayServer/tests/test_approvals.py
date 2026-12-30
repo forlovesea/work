@@ -62,6 +62,30 @@ def test_default_denies_creation_without_master_and_separates_tokens(approval_cl
     assert client.post("/api/join", json={"code": room.json()["code"], "name": "참석자"}).status_code == 200
 
 
+def test_retry_after_survives_restart(tmp_path, monkeypatch):
+    from app import approvals
+    from types import SimpleNamespace
+
+    now = time.time()
+    monkeypatch.setattr(approvals, "time", SimpleNamespace(time=lambda: now))
+    database = str(tmp_path / "restart.db")
+    body = {"name": "지현", "contact": "host@example.com"}
+    with TestClient(create_app(database, SpeechService(""), approval_sender=lambda *args: None)) as client:
+        for attempt in range(3):
+            assert client.post("/api/host-approvals", json=body).status_code == 202
+            response = client.post("/api/host-approvals", json=body)
+            assert response.status_code == 429
+            assert int(response.headers["Retry-After"]) == (60 if attempt < 2 else 3480)
+            now += 60
+    with TestClient(create_app(database, SpeechService(""), approval_sender=lambda *args: None)) as client:
+        response = client.post("/api/host-approvals", json=body)
+        assert response.status_code == 429
+        assert "시간당 3회" in response.json()["detail"]
+        assert response.headers["Retry-After"] == "3420"
+        now += 3420
+        assert client.post("/api/host-approvals", json=body).status_code == 202
+
+
 def test_rejection_expiry_and_rate_limits(approval_client):
     client, sent = approval_client
     data, master = request(client, sent)

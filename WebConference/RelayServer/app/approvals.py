@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import logging
+import math
 import os
 import re
 import secrets
@@ -84,11 +85,21 @@ class ApprovalService:
         now = time.time()
         contact_key = digest(re.sub(r"[ ()-]", "", contact.lower()))
         ip_key = digest(ip)
-        rows = self.db.execute("SELECT at, ip_hash, contact_hash FROM approval_attempts").fetchall()
-        if (len(rows) >= 20 or sum(r["ip_hash"] == ip_key for r in rows) >= 5
-                or sum(r["contact_hash"] == contact_key for r in rows) >= 3
-                or any(r["contact_hash"] == contact_key and r["at"] > now - 60 for r in rows)):
-            raise HTTPException(429, "인증 요청이 너무 많습니다. 잠시 후 다시 시도하세요.")
+        rows = self.db.execute("SELECT at, ip_hash, contact_hash FROM approval_attempts ORDER BY at").fetchall()
+        by_contact = [row["at"] for row in rows if row["contact_hash"] == contact_key]
+        limits = [
+            ([row["at"] for row in rows], 20, 3600, "서버 전체 시간당 20회"),
+            ([row["at"] for row in rows if row["ip_hash"] == ip_key], 5, 3600, "동일 IP 시간당 5회"),
+            (by_contact, 3, 3600, "동일 연락처 시간당 3회"),
+            (by_contact, 1, 60, "동일 연락처 1분 간격"),
+        ]
+        until, reason = max(((times[-count] + window, label)
+                             for times, count, window, label in limits if len(times) >= count),
+                            default=(0, ""))
+        if until > now:
+            delay = math.ceil(until - now)
+            raise HTTPException(429, f"인증 요청 제한({reason}). {delay}초 후 다시 시도하세요.",
+                                headers={"Retry-After": str(delay)})
         self.db.execute("INSERT INTO approval_attempts VALUES (?,?,?)", (now, ip_key, contact_key))
         self.db.commit()
 

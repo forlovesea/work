@@ -1,0 +1,15 @@
+[
+  {
+    "v": 1,
+    "device_id": "CHAMBER_01",
+    "session_id": "cfe35d12-abd3-4a76-a993-64bd274286aa",
+    "ts": "2026-12-30T01:30:15Z",
+    "event_id": "cfe35d12-abd3-4a76-a993-64bd274286ab",
+    "type": "LEAK_DETECTED",
+    "sensor_id": "S2",
+    "severity": "CRITICAL",
+    "source_seq": 1052,
+    "source_quality": "VALID",
+    "snapshot_pending": false
+  }
+]

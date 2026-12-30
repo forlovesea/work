@@ -1,0 +1,24 @@
+[Unit]
+Description=Chamber Leak Monitor Relay
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=chamberrelay
+Group=chamberrelay
+WorkingDirectory=/opt/chamber-relay/ubuntu_server
+EnvironmentFile=/etc/chamber-relay/relay.env
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/chamber-relay/venv/bin/python -m uvicorn app.main:app --host 127.0.0.1 --port 8765 --workers 1 --ws-max-size 1048576 --ws-max-queue 2 --ws-per-message-deflate false --no-access-log --no-proxy-headers
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/chamber-relay
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

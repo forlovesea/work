@@ -1,0 +1,268 @@
+{
+  "type": "object",
+  "properties": {
+    "v": {
+      "type": "integer"
+    },
+    "revision": {
+      "type": "integer"
+    },
+    "data": {
+      "type": "object",
+      "properties": {
+        "v": {
+          "enum": [
+            1
+          ]
+        },
+        "device_id": {
+          "type": "string"
+        },
+        "session_id": {
+          "type": "string"
+        },
+        "ts": {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        "state_seq": {
+          "type": "integer",
+          "minimum": 0
+        },
+        "sensors": {
+          "type": "object",
+          "properties": {
+            "S1": {
+              "type": "object",
+              "properties": {
+                "raw": {
+                  "enum": [
+                    0,
+                    1
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "UNKNOWN",
+                    "DRY",
+                    "WET"
+                  ]
+                }
+              },
+              "required": [
+                "raw",
+                "state"
+              ],
+              "additionalProperties": false
+            },
+            "S2": {
+              "type": "object",
+              "properties": {
+                "raw": {
+                  "enum": [
+                    0,
+                    1
+                  ]
+                },
+                "state": {
+                  "enum": [
+                    "UNKNOWN",
+                    "DRY",
+                    "WET"
+                  ]
+                }
+              },
+              "required": [
+                "raw",
+                "state"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "required": [
+            "S1",
+            "S2"
+          ],
+          "additionalProperties": false
+        },
+        "sensor_link": {
+          "type": "string"
+        },
+        "power": {
+          "type": "object",
+          "properties": {
+            "output": {
+              "enum": [
+                "ON",
+                "OFF",
+                "UNKNOWN"
+              ]
+            },
+            "quality": {
+              "enum": [
+                "VALID",
+                "UNKNOWN",
+                "UNAVAILABLE",
+                "STALE"
+              ]
+            },
+            "watts": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "meter_quality": {
+              "enum": [
+                "VALID",
+                "UNKNOWN",
+                "STALE",
+                "UNAVAILABLE",
+                "UNSUPPORTED"
+              ]
+            },
+            "meter_observed_at": {
+              "anyOf": [
+                {
+                  "type": "string",
+                  "format": "date-time",
+                  "pattern": "Z$"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            },
+            "last_watts": {
+              "anyOf": [
+                {
+                  "type": "number",
+                  "minimum": 0
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "output",
+            "quality",
+            "watts",
+            "meter_quality",
+            "meter_observed_at"
+          ],
+          "additionalProperties": false,
+          "if": {
+            "properties": {
+              "meter_quality": {
+                "enum": [
+                  "VALID"
+                ]
+              }
+            }
+          },
+          "then": {
+            "properties": {
+              "watts": {
+                "type": "number",
+                "minimum": 0
+              },
+              "meter_observed_at": {
+                "type": "string",
+                "format": "date-time",
+                "pattern": "Z$"
+              }
+            }
+          },
+          "else": {
+            "properties": {
+              "watts": {
+                "type": "null"
+              }
+            }
+          },
+          "$schema": "https://json-schema.org/draft/2020-12/schema"
+        },
+        "camera": {
+          "type": "object",
+          "properties": {
+            "state": {
+              "type": "string"
+            },
+            "fps": {
+              "type": "integer"
+            }
+          },
+          "required": [
+            "state",
+            "fps"
+          ],
+          "additionalProperties": false
+        },
+        "mode": {
+          "type": "string"
+        },
+        "capabilities": {
+          "type": "object",
+          "properties": {
+            "real_power_enabled": {
+              "type": "boolean"
+            },
+            "allow_remote_on": {
+              "type": "boolean"
+            },
+            "power_meter": {
+              "anyOf": [
+                {
+                  "type": "boolean"
+                },
+                {
+                  "type": "null"
+                }
+              ]
+            }
+          },
+          "required": [
+            "real_power_enabled",
+            "allow_remote_on",
+            "power_meter"
+          ],
+          "additionalProperties": false
+        }
+      },
+      "required": [
+        "v",
+        "device_id",
+        "session_id",
+        "ts",
+        "state_seq",
+        "sensors",
+        "sensor_link",
+        "power",
+        "camera",
+        "mode",
+        "capabilities"
+      ],
+      "additionalProperties": false,
+      "$schema": "https://json-schema.org/draft/2020-12/schema"
+    },
+    "type": {
+      "type": "string"
+    }
+  },
+  "required": [
+    "v",
+    "revision",
+    "data",
+    "type"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

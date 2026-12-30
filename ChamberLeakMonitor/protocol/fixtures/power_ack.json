@@ -1,0 +1,30 @@
+[
+  {
+    "v": 1,
+    "device_id": "CHAMBER_01",
+    "session_id": "cfe35d12-abd3-4a76-a993-64bd274286aa",
+    "command_id": "95ace6dd-91f1-4e4b-bfe3-56f753657a72",
+    "ts": "2026-12-30T01:31:03Z",
+    "state": "SUCCEEDED",
+    "desired": "OFF",
+    "observed_output": "OFF",
+    "watts": null,
+    "meter_quality": "UNKNOWN",
+    "meter_observed_at": null,
+    "result_code": "READBACK_MATCH"
+  },
+  {
+    "v": 1,
+    "device_id": "CHAMBER_01",
+    "session_id": "cfe35d12-abd3-4a76-a993-64bd274286aa",
+    "command_id": "95ace6dd-91f1-4e4b-bfe3-56f753657a72",
+    "ts": "2026-12-30T01:31:03Z",
+    "state": "FAILED",
+    "desired": "OFF",
+    "observed_output": "ON",
+    "watts": null,
+    "meter_quality": "UNKNOWN",
+    "meter_observed_at": null,
+    "result_code": "READBACK_MISMATCH"
+  }
+]

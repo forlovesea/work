@@ -1,0 +1,54 @@
+{
+  "type": "object",
+  "properties": {
+    "v": {
+      "enum": [
+        1
+      ]
+    },
+    "device_id": {
+      "type": "string"
+    },
+    "session_id": {
+      "type": "string"
+    },
+    "command_id": {
+      "type": "string"
+    },
+    "desired": {
+      "enum": [
+        "ON",
+        "OFF"
+      ]
+    },
+    "actor_id": {
+      "type": "string"
+    },
+    "reason": {
+      "type": "string"
+    },
+    "issued_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "expires_at": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    }
+  },
+  "required": [
+    "v",
+    "device_id",
+    "session_id",
+    "command_id",
+    "desired",
+    "actor_id",
+    "reason",
+    "issued_at",
+    "expires_at"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

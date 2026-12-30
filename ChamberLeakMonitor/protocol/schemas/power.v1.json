@@ -1,0 +1,101 @@
+{
+  "type": "object",
+  "properties": {
+    "output": {
+      "enum": [
+        "ON",
+        "OFF",
+        "UNKNOWN"
+      ]
+    },
+    "quality": {
+      "enum": [
+        "VALID",
+        "UNKNOWN",
+        "UNAVAILABLE",
+        "STALE"
+      ]
+    },
+    "watts": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "meter_quality": {
+      "enum": [
+        "VALID",
+        "UNKNOWN",
+        "STALE",
+        "UNAVAILABLE",
+        "UNSUPPORTED"
+      ]
+    },
+    "meter_observed_at": {
+      "anyOf": [
+        {
+          "type": "string",
+          "format": "date-time",
+          "pattern": "Z$"
+        },
+        {
+          "type": "null"
+        }
+      ]
+    },
+    "last_watts": {
+      "anyOf": [
+        {
+          "type": "number",
+          "minimum": 0
+        },
+        {
+          "type": "null"
+        }
+      ]
+    }
+  },
+  "required": [
+    "output",
+    "quality",
+    "watts",
+    "meter_quality",
+    "meter_observed_at"
+  ],
+  "additionalProperties": false,
+  "if": {
+    "properties": {
+      "meter_quality": {
+        "enum": [
+          "VALID"
+        ]
+      }
+    }
+  },
+  "then": {
+    "properties": {
+      "watts": {
+        "type": "number",
+        "minimum": 0
+      },
+      "meter_observed_at": {
+        "type": "string",
+        "format": "date-time",
+        "pattern": "Z$"
+      }
+    }
+  },
+  "else": {
+    "properties": {
+      "watts": {
+        "type": "null"
+      }
+    }
+  },
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

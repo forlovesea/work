@@ -1,0 +1,91 @@
+{
+  "type": "object",
+  "properties": {
+    "v": {
+      "enum": [
+        1
+      ]
+    },
+    "type": {
+      "enum": [
+        "boot",
+        "event",
+        "status"
+      ]
+    },
+    "seq": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "uptime_ms": {
+      "type": "integer",
+      "minimum": 0,
+      "maximum": 4294967295
+    },
+    "fw": {
+      "type": "string"
+    },
+    "s1": {
+      "type": "object",
+      "properties": {
+        "raw": {
+          "enum": [
+            0,
+            1
+          ]
+        },
+        "state": {
+          "enum": [
+            "UNKNOWN",
+            "DRY",
+            "WET"
+          ]
+        }
+      },
+      "required": [
+        "raw",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "s2": {
+      "type": "object",
+      "properties": {
+        "raw": {
+          "enum": [
+            0,
+            1
+          ]
+        },
+        "state": {
+          "enum": [
+            "UNKNOWN",
+            "DRY",
+            "WET"
+          ]
+        }
+      },
+      "required": [
+        "raw",
+        "state"
+      ],
+      "additionalProperties": false
+    },
+    "overflow": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "v",
+    "type",
+    "seq",
+    "uptime_ms",
+    "fw",
+    "s1",
+    "s2",
+    "overflow"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

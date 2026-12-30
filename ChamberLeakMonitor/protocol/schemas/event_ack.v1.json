@@ -1,0 +1,27 @@
+{
+  "type": "object",
+  "properties": {
+    "v": {
+      "enum": [
+        1
+      ]
+    },
+    "device_id": {
+      "type": "string"
+    },
+    "event_id": {
+      "type": "string"
+    },
+    "stored": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "v",
+    "device_id",
+    "event_id",
+    "stored"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

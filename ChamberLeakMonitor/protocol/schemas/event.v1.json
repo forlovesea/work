@@ -1,0 +1,57 @@
+{
+  "type": "object",
+  "properties": {
+    "v": {
+      "enum": [
+        1
+      ]
+    },
+    "device_id": {
+      "type": "string"
+    },
+    "session_id": {
+      "type": "string"
+    },
+    "ts": {
+      "type": "string",
+      "format": "date-time",
+      "pattern": "Z$"
+    },
+    "event_id": {
+      "type": "string"
+    },
+    "type": {
+      "type": "string"
+    },
+    "sensor_id": {
+      "type": "string"
+    },
+    "severity": {
+      "type": "string"
+    },
+    "source_seq": {
+      "type": "integer"
+    },
+    "source_quality": {
+      "type": "string"
+    },
+    "snapshot_pending": {
+      "type": "boolean"
+    }
+  },
+  "required": [
+    "v",
+    "device_id",
+    "session_id",
+    "ts",
+    "event_id",
+    "type",
+    "sensor_id",
+    "severity",
+    "source_seq",
+    "source_quality",
+    "snapshot_pending"
+  ],
+  "additionalProperties": false,
+  "$schema": "https://json-schema.org/draft/2020-12/schema"
+}

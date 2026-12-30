@@ -1,0 +1,9 @@
+# Dedicated broker only. Review port, DNS, permissions and certificates first.
+listener 8883
+allow_anonymous false
+password_file /etc/mosquitto/chamber.passwd
+acl_file /etc/mosquitto/chamber.acl
+certfile /etc/mosquitto/certs/chamber-fullchain.pem
+keyfile /etc/mosquitto/certs/chamber-key.pem
+tls_version tlsv1.2
+max_packet_size 131072

@@ -1,0 +1,19 @@
+user relay01
+topic read chamber/v1/CHAMBER_01/status
+topic read chamber/v1/CHAMBER_01/heartbeat
+topic read chamber/v1/CHAMBER_01/presence
+topic read chamber/v1/CHAMBER_01/event
+topic read chamber/v1/CHAMBER_01/power/ack
+topic write chamber/v1/CHAMBER_01/power/cmd
+topic write chamber/v1/CHAMBER_01/video/request
+topic write chamber/v1/CHAMBER_01/event/ack
+
+user station01
+topic write chamber/v1/CHAMBER_01/status
+topic write chamber/v1/CHAMBER_01/heartbeat
+topic write chamber/v1/CHAMBER_01/presence
+topic write chamber/v1/CHAMBER_01/event
+topic write chamber/v1/CHAMBER_01/power/ack
+topic read chamber/v1/CHAMBER_01/power/cmd
+topic read chamber/v1/CHAMBER_01/video/request
+topic read chamber/v1/CHAMBER_01/event/ack

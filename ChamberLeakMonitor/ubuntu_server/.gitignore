@@ -1,0 +1,13 @@
+*.env
+*.sqlite*
+*.log
+*.pem
+*.key
+*.p12
+*credentials*.json
+*firebase*.json
+*token*.json
+keys.json
+.venv/
+__pycache__/
+.pytest_cache/

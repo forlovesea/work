@@ -37,17 +37,20 @@ private suspend fun api(base:String, path:String, key:String) = withContext(Disp
 private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("type")+"  "+d.optString("ts")
 
 @Composable fun LiveDashboard() {
-    var host by remember { mutableStateOf("") }
+    val context=androidx.compose.ui.platform.LocalContext.current
+    val vault=remember { SessionVault(context.applicationContext) }
+    val saved=remember { vault.read() }
+    var host by remember { mutableStateOf(saved?.first?.removePrefix("https://")?.substringBefore("/") ?: "") }
     var code by remember { mutableStateOf("") }
-    var active by remember { mutableStateOf(false) }
+    var active by remember { mutableStateOf(saved!=null) }
     var status by remember { mutableStateOf("등록 대기") }
     var state by remember { mutableStateOf<JSONObject?>(null) }
     var history by remember { mutableStateOf(listOf<String>()) }
     var video by remember { mutableStateOf(false) }
     var frame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var access by remember { mutableStateOf("") }
-    var refresh by remember { mutableStateOf("") }
-    var base by remember { mutableStateOf("") }
+    var refresh by remember { mutableStateOf(saved?.second ?: "") }
+    var base by remember { mutableStateOf(saved?.first ?: "") }
     val scope=rememberCoroutineScope()
     LaunchedEffect(active) {
         if(!active) return@LaunchedEffect
@@ -60,6 +63,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                     code=""
                     access=grant.getString("access_token")
                     refresh=grant.getString("refresh_token")
+                    vault.save(base,refresh)
                     expiry=android.os.SystemClock.elapsedRealtime()+grant.getLong("expires_in")*1000
                 }
                 val messages=Channel<String>(128)
@@ -83,7 +87,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                     }
                 } finally { socket.cancel(); messages.cancel() }
             } catch(e:CancellationException){ throw e }
-            catch(e:Denied){ active=false; code=""; refresh=""; access=""; status="인증 만료 · 재등록 필요"; state=null; history=emptyList(); break }
+            catch(e:Denied){ vault.clear(); active=false; code=""; refresh=""; access=""; status="인증 만료 · 재등록 필요"; state=null; history=emptyList(); break }
             catch(e:Exception){ }
             state=null
             status="연결 중단 · 재시도 중"
@@ -112,7 +116,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
-        Text("챔버 누수 감시   v0.0.2",style=MaterialTheme.typography.headlineSmall)
+        Text("챔버 누수 감시   v0.0.3",style=MaterialTheme.typography.headlineSmall)
         Text(status)
         if(!active){
             OutlinedTextField(host,{host=it.trim()},label={Text("서버 주소:11443")},singleLine=true)
@@ -124,7 +128,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                     active=true
                 } else status="서버 주소 확인 필요"
             }){Text("등록 및 연결")}
-            Text("시험용 · 앱 종료 또는 화면 재생성 시 새 등록 코드가 필요합니다.")
+            Text("시험용 · 등록 후 자동 재접속합니다. 로그아웃하면 새 코드가 필요합니다.")
         } else {
             val d=state?.optJSONObject("data")
             Text(if(online) "CHAMBER 01  /  "+d?.optString("mode") else "OFFLINE · 상태 미확인")
@@ -141,6 +145,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 if(video) frame?.let { Image(it.asImageBitmap(),"시험 영상",Modifier.fillMaxWidth()) } ?: Text("영상 대기")
             }
             Button(onClick={
+                vault.clear()
                 val old=access
                 val url=base
                 active=false; state=null; access=""; refresh=""; code=""; history=emptyList(); video=false

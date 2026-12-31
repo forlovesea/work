@@ -4,6 +4,8 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBo
 from PySide6.QtCore import QTimer,Qt
 from .core import Simulator
 from .station import Station
+from .camera import Camera,address
+from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import QLineEdit
 from PySide6.QtGui import QImage,QPainter,QColor,QFont
 from PySide6.QtCore import QBuffer,QIODevice
@@ -11,7 +13,7 @@ from PySide6.QtCore import QBuffer,QIODevice
 class Dashboard(QMainWindow):
     def __init__(self,path='simulation.db',relay=False):
         super().__init__()
-        self.setWindowTitle('챔버 누수 감시 v0.0.2   /   SIMULATION')
+        self.setWindowTitle('챔버 누수 감시 v0.0.3   /   SIMULATION')
         self.resize(900,640)
         self.sim=Simulator(path)
         self.bridge=None
@@ -69,6 +71,23 @@ class Dashboard(QMainWindow):
             box.addItems(items)
             setattr(self,attr,box)
             settings.addWidget(box)
+        self.camera.addItem('실제 RTSP · 직접 시작 필요')
+        self.source=Camera(self)
+        self.camera.currentIndexChanged.connect(lambda _:self.stop_camera())
+        self.cam_host=QLineEdit()
+        self.cam_host.setPlaceholderText('카메라 사설 IPv4 주소')
+        self.cam_user=QLineEdit()
+        self.cam_user.setPlaceholderText('카메라 계정')
+        self.cam_pass=QLineEdit()
+        self.cam_pass.setEchoMode(QLineEdit.Password)
+        self.cam_pass.setPlaceholderText('카메라 암호')
+        self.stream=QComboBox()
+        self.stream.addItems(['stream1','stream2'])
+        self.cam_toggle=QPushButton('실제 영상 시작')
+        self.cam_toggle.clicked.connect(self.toggle_camera)
+        row=QHBoxLayout()
+        for w in (self.cam_host,self.cam_user,self.cam_pass,self.stream,self.cam_toggle):row.addWidget(w)
+        settings.addLayout(row)
         settings.addStretch()
         net=self.page('WSS')
         net.addWidget(QLabel('격리 시험 전용  /  모의 상태 · 누수 알람 · 시험 영상'))
@@ -89,6 +108,26 @@ class Dashboard(QMainWindow):
         self.timer.start(1000)
         self.meter.currentTextChanged.connect(self.refresh)
         self.refresh()
+    def stop_camera(self):
+        self.source.stop()
+        self.cam_toggle.setText('실제 영상 시작')
+        self.preview.clear()
+
+    def toggle_camera(self):
+        if self.source.active:
+            self.stop_camera()
+            return
+        try:
+            url=address(self.cam_host.text().strip(),self.cam_user.text(),self.cam_pass.text(),self.stream.currentIndex()+1)
+        except ValueError:
+            self.statusBar().showMessage('사설 IPv4 주소와 카메라 계정을 확인하세요',5000)
+            return
+        if QMessageBox.question(self,'실제 카메라','WSS 연결 시 시험 서버의 영상 시청자에게 실제 영상이 전송됩니다. 시작할까요?')!=QMessageBox.Yes:return
+        self.camera.setCurrentIndex(2)
+        self.cam_pass.clear()
+        self.source.start(url)
+        self.cam_toggle.setText('영상 중지')
+
     def connect_station(self):
         if self.station:
             self.station.stop.set()
@@ -125,6 +164,7 @@ class Dashboard(QMainWindow):
             self.statusBar().showMessage(result,5000)
         self.refresh()
     def closeEvent(self,event):
+        self.source.stop()
         self.timer.stop()
         if self.station:self.station.stop.set()
         if self.bridge:self.bridge.stop.set()
@@ -148,6 +188,10 @@ class Dashboard(QMainWindow):
         self.power.setText(f'출력   {s.output}                 {watts} W      /      {s.quality}')
         self.detail.setText(f'마지막 유효값    {s.last if s.last is not None else "--"} W     {s.observed or ""}')
         self.preview.setText('SIMULATION   /   '+(time.strftime('%H:%M:%S') if self.camera.currentIndex()==0 else '신호 없음'))
+        live=self.source.current()
+        if self.camera.currentIndex()==2:
+            if live is None:self.preview.setText('RTSP · 신호 없음')
+            else:self.preview.setPixmap(QPixmap.fromImage(live))
         self.history.clear()
         if self.station:
             self.net_status.setText(self.station.status)
@@ -161,10 +205,19 @@ class Dashboard(QMainWindow):
                 painter.setFont(QFont('Arial',20))
                 painter.drawText(image.rect(),Qt.AlignCenter,self.preview.text()+'\n'+'  /  '.join(s.sensors))
                 painter.end()
+            elif live is not None:
+                image=live.copy()
+                painter=QPainter(image)
+                painter.fillRect(0,0,230,28,QColor('#13253b'))
+                painter.setPen(QColor('white'))
+                painter.drawText(8,20,'LIVE RTSP / SIM SENSORS')
+                painter.end()
+            else:image=None
+            if image is not None:
                 buf=QBuffer()
                 buf.open(QIODevice.WriteOnly)
                 image.save(buf,'JPEG',78)
-                frame=bytes(buf.data())
+                if 0<buf.size()<=262144:frame=bytes(buf.data())
             self.station.offer(s.sensors,dict(output=s.output,quality='VALID',watts=s.watts,
                 meter_quality=s.quality,meter_observed_at=s.observed,last_watts=s.last),frame)
         self.history.addItems(['    '.join(r) for r in s.db.execute('select * from history order by rowid desc limit 1000')])

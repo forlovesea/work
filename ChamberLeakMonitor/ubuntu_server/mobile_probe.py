@@ -101,25 +101,44 @@ async def exercise(folder, address, context, direct=None):
             videos=[await connect(PREFIX+'/ws/video',s['access_token']) for s in sessions]
             source=await connect('/station/v1/ws/state',station_key)
             jpeg=(Path(__file__).parent/'tests'/'fixture.jpg').read_bytes()
+            clock=asyncio.get_running_loop().time
+            timing={'state':[], 'incident':[], 'jpeg':[]}
+
+            async def receive_state(ws, expected, start, first):
+                pending={'state','incident'} if first else {'state'}
+                while pending:
+                    msg=json.loads(await ws.recv())
+                    kind=msg['type']
+                    if kind=='heartbeat':
+                        continue
+                    check(kind in pending,'Unexpected or duplicate message')
+                    if kind=='state':
+                        check(msg['data']==expected,'Status mismatch')
+                    else:
+                        check(msg['data']['event_id']==event['event_id'],'Wrong event')
+                    timing[kind].append((clock()-start)*1000)
+                    pending.remove(kind)
+
+            async def receive_video(ws,start):
+                check(await ws.recv()==jpeg,'JPEG mismatch')
+                timing['jpeg'].append((clock()-start)*1000)
+
             for seq in range(1,6):
                 status.update(state_seq=seq,ts=utc())
+                status['power']['meter_observed_at']=utc()
+                start=clock()
                 await source.send(json.dumps(dict(status=status,events=[event])))
-                ack=json.loads(await asyncio.wait_for(source.recv(),4))
-                check(ack==dict(seq=seq,stored=[event['event_id']],video=True),'Station ACK mismatch')
-                await source.send(jpeg)
-                frames=await asyncio.wait_for(asyncio.gather(*(v.recv() for v in videos)),5)
-                check(frames==[jpeg]*5,'JPEG mismatch')
+                async def publish():
+                    ack=json.loads(await asyncio.wait_for(source.recv(),4))
+                    check(ack==dict(seq=seq,stored=[event['event_id']],video=True),'Station ACK mismatch')
+                    frame_start=clock()
+                    await source.send(jpeg)
+                    await asyncio.gather(*(receive_video(v,frame_start) for v in videos))
+                await asyncio.wait_for(asyncio.gather(publish(),*(
+                    receive_state(ws,status,start,seq==1) for ws in clients)),6)
+            for kind,values in timing.items():
+                print(f'Loopback {kind}: n={len(values)} max={max(values):.2f} ms')
             print('Single TLS port: station + 5 state + 5 video, 25 JPEG deliveries PASS')
-
-            async def verify(ws):
-                got=set()
-                while len(got)<2:
-                    msg=json.loads(await ws.recv())
-                    if msg['type']=='state' and msg['data']==status:
-                        got.add('state')
-                    if msg['type']=='incident' and msg['data']['event_id']==event['event_id']:
-                        got.add('incident')
-            await asyncio.wait_for(asyncio.gather(*(verify(ws) for ws in clients)),6)
             for s in sessions:
                 events=await api(PREFIX+'/events',s['access_token'])
                 check(len(events['items'])==1 and events['items'][0]['event_id']==event['event_id'],'History mismatch')

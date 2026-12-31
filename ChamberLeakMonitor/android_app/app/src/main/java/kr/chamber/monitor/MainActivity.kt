@@ -20,7 +20,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { MaterialTheme { Dashboard() } }
+        setContent { MaterialTheme { if (packageName.endsWith(".mock")) Dashboard() else LiveDashboard() } }
     }
 }
 

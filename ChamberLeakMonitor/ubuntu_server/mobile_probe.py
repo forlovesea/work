@@ -14,9 +14,9 @@ from contextlib import AsyncExitStack
 import uvicorn
 import websockets
 
-from app.main import create
+from app.lab import laboratory
 from app.mobile import PREFIX, USERS, issue
-from app.relay import Relay, uid, utc
+from app.relay import uid, utc
 
 
 def check(ok, message):
@@ -31,8 +31,8 @@ def fixture(name):
 
 async def exercise(folder, address, context, direct=None):
     phones = folder/'phones'
-    relay = Relay(':memory:')
-    app = create((relay, {}, None), mobile_dir=phones)
+    station_key = uid()
+    app = laboratory(phones,station_key)
     port = 11443
     options = {}
     if direct:
@@ -92,9 +92,24 @@ async def exercise(folder, address, context, direct=None):
             status = fixture('status')
             status.update(ts=utc(),session_id=uid(),state_seq=1,mode='simulator')
             status['power']['meter_observed_at']=utc()
-            check(await relay.ingest('status',status),'Status rejected')
             event = dict(fixture('event'),event_id=uid(),ts=utc(),session_id=status['session_id'])
-            check(await relay.ingest('event',event),'Incident rejected')
+            async def connect(path,token):
+                return await stack.enter_async_context(websockets.connect(
+                    f'wss://{address}:{port}{path}',host='127.0.0.1',port=port,
+                    server_hostname=address,ssl=context,proxy=None,close_timeout=2,open_timeout=5,
+                    additional_headers={'Authorization':'Bearer '+token}))
+            videos=[await connect(PREFIX+'/ws/video',s['access_token']) for s in sessions]
+            source=await connect('/station/v1/ws/state',station_key)
+            jpeg=(Path(__file__).parent/'tests'/'fixture.jpg').read_bytes()
+            for seq in range(1,6):
+                status.update(state_seq=seq,ts=utc())
+                await source.send(json.dumps(dict(status=status,events=[event])))
+                ack=json.loads(await asyncio.wait_for(source.recv(),4))
+                check(ack==dict(seq=seq,stored=[event['event_id']],video=True),'Station ACK mismatch')
+                await source.send(jpeg)
+                frames=await asyncio.wait_for(asyncio.gather(*(v.recv() for v in videos)),5)
+                check(frames==[jpeg]*5,'JPEG mismatch')
+            print('Single TLS port: station + 5 state + 5 video, 25 JPEG deliveries PASS')
 
             async def verify(ws):
                 got=set()
@@ -107,7 +122,7 @@ async def exercise(folder, address, context, direct=None):
             await asyncio.wait_for(asyncio.gather(*(verify(ws) for ws in clients)),6)
             for s in sessions:
                 events=await api(PREFIX+'/events',s['access_token'])
-                check(events['items'][0]['event_id']==event['event_id'],'History mismatch')
+                check(len(events['items'])==1 and events['items'][0]['event_id']==event['event_id'],'History mismatch')
             print('Live state, incident and history 5/5 PASS')
             await asyncio.sleep(1)
             old=sessions[0]
@@ -119,6 +134,8 @@ async def exercise(folder, address, context, direct=None):
             issue(phones,USERS[1],revoke=True)
             await api(PREFIX+'/state',sessions[1]['access_token'],401)
             await asyncio.wait_for(clients[1].wait_closed(),6)
+            await asyncio.wait_for(videos[1].wait_closed(),6)
+            check(videos[1].close_code==1008,'Revoked video still open')
             check(clients[1].close_code==1008,'Revoked WS not closed by policy')
             await api(PREFIX+'/state',sessions[2]['access_token'])
             print('Rotation, logout, lost phone isolation PASS')

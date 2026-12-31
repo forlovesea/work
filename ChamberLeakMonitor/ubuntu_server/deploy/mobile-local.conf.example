@@ -11,7 +11,7 @@ server {
     access_log off;
     add_header Cache-Control "no-store" always;
     add_header X-Content-Type-Options nosniff always;
-    limit_req zone=chamber_mobile burst=30 nodelay;
+    limit_req zone=chamber_mobile burst=50 nodelay;
     limit_req_status 429;
     limit_conn chamber_streams 20;
     proxy_buffering off;
@@ -30,7 +30,7 @@ server {
         proxy_set_header Connection close;
         proxy_pass http://127.0.0.1:8765;
     }
-    location = /mobile/v1/ws/state {
+    location ~ ^/(mobile/v1/ws/(state|video)|station/v1/ws/state)$ {
         limit_except GET { deny all; }
         proxy_set_header Upgrade $http_upgrade;
         proxy_set_header Connection "upgrade";

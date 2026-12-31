@@ -3,11 +3,15 @@ from PySide6.QtWidgets import (QApplication,QMainWindow,QWidget,QVBoxLayout,QHBo
     QLabel,QTabWidget,QPushButton,QComboBox,QMessageBox,QListWidget)
 from PySide6.QtCore import QTimer,Qt
 from .core import Simulator
+from .station import Station
+from PySide6.QtWidgets import QLineEdit
+from PySide6.QtGui import QImage,QPainter,QColor,QFont
+from PySide6.QtCore import QBuffer,QIODevice
 
 class Dashboard(QMainWindow):
     def __init__(self,path='simulation.db',relay=False):
         super().__init__()
-        self.setWindowTitle('챔버 누수 감시 v0.0.1   /   SIMULATION')
+        self.setWindowTitle('챔버 누수 감시 v0.0.2   /   SIMULATION')
         self.resize(900,640)
         self.sim=Simulator(path)
         self.bridge=None
@@ -66,12 +70,44 @@ class Dashboard(QMainWindow):
             setattr(self,attr,box)
             settings.addWidget(box)
         settings.addStretch()
+        net=self.page('WSS')
+        net.addWidget(QLabel('격리 시험 전용  /  모의 상태 · 누수 알람 · 시험 영상'))
+        self.host=QLineEdit()
+        self.host.setPlaceholderText('서버 주소:11443')
+        self.secret=QLineEdit()
+        self.secret.setPlaceholderText('시험용 station 토큰')
+        self.secret.setEchoMode(QLineEdit.Password)
+        self.toggle=QPushButton('연결')
+        self.toggle.clicked.connect(self.connect_station)
+        self.station=None
+        self.net_status=QLabel('미연결')
+        for widget in (self.host,self.secret,self.toggle,self.net_status):net.addWidget(widget)
+        net.addStretch()
         self.last=time.monotonic()
         self.timer=QTimer(self)
         self.timer.timeout.connect(self.refresh)
-        self.timer.start(2000)
+        self.timer.start(1000)
         self.meter.currentTextChanged.connect(self.refresh)
         self.refresh()
+    def connect_station(self):
+        if self.station:
+            self.station.stop.set()
+            self.station=None
+            self.toggle.setText('연결')
+            self.net_status.setText('미연결')
+            self.connection.setText('SIMULATION / WSS 미연결')
+        else:
+            try:self.station=Station(self.host.text().strip(),self.secret.text().strip())
+            except ValueError:
+                self.net_status.setText('주소와 토큰을 확인하세요')
+                return
+            self.secret.clear()
+            self.station.worker.start()
+            self.toggle.setText('연결 종료')
+        self.host.setEnabled(not self.station)
+        self.secret.setEnabled(not self.station)
+        self.refresh()
+
     def page(self,title):
         w=QWidget()
         self.tabs.addTab(w,title)
@@ -90,6 +126,7 @@ class Dashboard(QMainWindow):
         self.refresh()
     def closeEvent(self,event):
         self.timer.stop()
+        if self.station:self.station.stop.set()
         if self.bridge:self.bridge.stop.set()
         self.sim.db.close()
         super().closeEvent(event)
@@ -112,6 +149,24 @@ class Dashboard(QMainWindow):
         self.detail.setText(f'마지막 유효값    {s.last if s.last is not None else "--"} W     {s.observed or ""}')
         self.preview.setText('SIMULATION   /   '+(time.strftime('%H:%M:%S') if self.camera.currentIndex()==0 else '신호 없음'))
         self.history.clear()
+        if self.station:
+            self.net_status.setText(self.station.status)
+            self.connection.setText('SIMULATION  /  '+self.station.status)
+            frame=None
+            if self.camera.currentIndex()==0:
+                image=QImage(640,360,QImage.Format_RGB32)
+                image.fill(QColor('#13253b'))
+                painter=QPainter(image)
+                painter.setPen(QColor('#67eed6'))
+                painter.setFont(QFont('Arial',20))
+                painter.drawText(image.rect(),Qt.AlignCenter,self.preview.text()+'\n'+'  /  '.join(s.sensors))
+                painter.end()
+                buf=QBuffer()
+                buf.open(QIODevice.WriteOnly)
+                image.save(buf,'JPEG',78)
+                frame=bytes(buf.data())
+            self.station.offer(s.sensors,dict(output=s.output,quality='VALID',watts=s.watts,
+                meter_quality=s.quality,meter_observed_at=s.observed,last_watts=s.last),frame)
         self.history.addItems(['    '.join(r) for r in s.db.execute('select * from history order by rowid desc limit 1000')])
 
 if __name__=='__main__':

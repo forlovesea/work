@@ -1,0 +1,71 @@
+"""Single-port simulator. No real actuator or MQTT access."""
+import asyncio, json, re, time, uuid
+from threading import Event, Thread, Lock
+import aiohttp
+from .core import utc
+
+
+class Station:
+    def __init__(self, host, token):
+        if not re.fullmatch(r'[a-zA-Z0-9.-]+(:[0-9]{1,5})?',host) or not token:
+            raise ValueError()
+        self.url='wss://'+host+'/station/v1/ws/state'
+        self.token=token
+        self.stop=Event()
+        self.status='연결 대기'
+        self.lock=Lock()
+        self.latest=None
+        self.pending={}
+        self.prev=[None,None]
+        self.sid=str(uuid.uuid4())
+        self.seq=0
+        self.worker=Thread(target=self.run,daemon=True)
+
+    def offer(self,sensors,power,frame):
+        with self.lock:
+            self.seq+=1
+            base=dict(v=1,device_id='CHAMBER_01',session_id=self.sid,ts=utc())
+            probes={}
+            for i,state in enumerate(sensors):
+                key=f'S{i+1}'
+                probes[key]=dict(state=state,raw={'DRY':1,'WET':0}.get(state,1))
+                if state=='WET' and self.prev[i]!='WET':
+                    eid=str(uuid.uuid4())
+                    self.pending[eid]=dict(**base,event_id=eid,type='LEAK_DETECTED',
+                        sensor_id=key,severity='CRITICAL',source_seq=self.seq,
+                        source_quality='VALID',snapshot_pending=False)
+            self.prev=list(sensors)
+            self.latest=(dict(**base,state_seq=self.seq,mode='simulator',sensors=probes,
+                sensor_link='ONLINE',power=power,
+                camera=dict(state='ONLINE' if frame else 'OFFLINE',fps=1 if frame else 0),
+                capabilities=dict(real_power_enabled=False,allow_remote_on=False,power_meter=True)),frame)
+
+    def run(self):
+        asyncio.run(self.loop())
+
+    async def loop(self):
+        async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as client:
+            while not self.stop.is_set():
+                try:
+                    async with client.ws_connect(self.url,headers={'Authorization':'Bearer '+self.token},
+                                                 heartbeat=12,max_msg_size=4096) as ws:
+                        last=0
+                        while not self.stop.is_set():
+                            with self.lock:
+                                pair=self.latest
+                                events=list(self.pending.values())[:20]
+                            if not pair or last==pair[0]['state_seq']:
+                                await asyncio.sleep(.1)
+                                continue
+                            state,frame=pair
+                            await ws.send_json(dict(status=state,events=events))
+                            result=await ws.receive_json(timeout=6)
+                            if result['seq']!=state['state_seq']:raise ValueError()
+                            last=result['seq']
+                            with self.lock:
+                                for key in result['stored']:self.pending.pop(key,None)
+                            if frame and result['video']:await ws.send_bytes(frame)
+                            self.status=f'WSS 수신 확인 · {last}'
+                except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,KeyError,OSError):
+                    self.status='연결 끊김 · 재시도 중'
+                    await asyncio.sleep(3)

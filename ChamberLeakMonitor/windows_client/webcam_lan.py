@@ -1,0 +1,296 @@
+"""Temporary webcam viewer for a trusted, isolated private LAN."""
+import base64
+import ipaddress
+import secrets
+import socket
+import sys
+import threading
+import time
+import tkinter as tk
+from tkinter import ttk
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+
+import cv2 as cv
+import numpy as np
+
+PORT = 18080
+NETWORKS = [ipaddress.ip_network(s) for s in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16')]
+
+
+def private(host):
+    try:
+        return any(ipaddress.IPv4Address(host) in net for net in NETWORKS)
+    except ValueError:
+        return False
+
+
+def addresses():
+    result = []
+    try:
+        with socket.socket(socket.AF_INET, socket.SOCK_DGRAM) as sock:
+            sock.connect(('192.0.2.1', 9))
+            result.append(sock.getsockname()[0])
+    except OSError:
+        pass
+    try:
+        result.extend(socket.gethostbyname_ex(socket.gethostname())[2])
+    except OSError:
+        pass
+    return list(dict.fromkeys(x for x in result if private(x)))
+
+
+PAGE = """<!doctype html><html lang="ko"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Chamber · 웹캠</title>
+<style>
+body{margin:0;background:#091725;color:#e7f3ff;font:16px system-ui;text-align:center}
+header{display:flex;justify-content:space-between;padding:18px;color:#67ebcd}
+img{width:100%;max-height:78vh;object-fit:contain}input,button{font:inherit;border:0;padding:12px;border-radius:8px;margin:5px}
+button{background:#67ebcd}small{display:block;padding:12px;color:#a9b9cb}
+</style><header><b>CHAMBER / CAM</b><span id="status">연결 대기</span></header>
+<form id="login"><input type="password" inputmode="numeric" maxlength="10" placeholder="노트북의 10자리 코드" required>
+<button>보기</button></form><img id="cam" hidden alt="웹캠"><small>내부망 전용 · 영상만 제공 · 가로로 돌려 보세요</small>
+<script>
+let key=location.hash.slice(1),url='',last=0;
+history.replaceState(null,'',location.pathname);
+const form=document.querySelector('form'),cam=document.querySelector('img'),label=document.querySelector('#status');
+form.onsubmit=e=>{e.preventDefault();key=form.elements[0].value.trim();form.reset()};
+function clearFrame(){cam.hidden=true;cam.removeAttribute('src');URL.revokeObjectURL(url);url='';last=0}
+setInterval(()=>{if(last && Date.now()-last>2200){clearFrame();label.textContent='신호 끊김'}},400);
+async function poll(){
+ let wait=100;
+ if(key && !document.hidden){
+  form.hidden=true;
+  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),2500);
+  try{
+   const r=await fetch('/frame',{headers:{Authorization:'Bearer '+key},cache:'no-store',signal:ctrl.signal});
+   if(r.status===401){key='';form.hidden=false;label.textContent='코드 확인';clearFrame()}
+   else if(!r.ok)throw Error();
+   else{
+    const prev=url;url=URL.createObjectURL(await r.blob());cam.src=url;await cam.decode();
+    URL.revokeObjectURL(prev);cam.hidden=false;last=Date.now();label.textContent='LIVE · '+new Date().toLocaleTimeString();
+   }
+  }catch(e){clearFrame();label.textContent='신호 없음 · 재시도';wait=900}
+  finally{clearTimeout(timer)}
+ }
+ setTimeout(poll,wait)
+}
+document.addEventListener('visibilitychange',()=>{if(document.hidden)clearFrame()});
+poll()
+</script></html>""".encode()
+
+
+class Feed:
+    def __init__(self):
+        self.key = f'{secrets.randbelow(10**10):010d}'
+        self.frame = None
+        self.stop = threading.Event()
+        self.note = '카메라 연결 중'
+
+    def capture(self, index):
+        for backend in (cv.CAP_DSHOW, cv.CAP_MSMF):
+            cap = None
+            try:
+                cap = cv.VideoCapture(index, backend)
+                if not cap.isOpened():
+                    continue
+                cap.set(cv.CAP_PROP_FRAME_WIDTH, 960)
+                cap.set(cv.CAP_PROP_FRAME_HEIGHT, 540)
+                while not self.stop.is_set():
+                    start = time.monotonic()
+                    ok, image = cap.read()
+                    if not ok:
+                        break
+                    h,w = image.shape[:2]
+                    if w>960:
+                        image=cv.resize(image,(960,round(h*960/w)))
+                    ok, jpg = cv.imencode('.jpg',image,[cv.IMWRITE_JPEG_QUALITY,72])
+                    if ok:
+                        self.frame=(time.monotonic(),jpg.tobytes(),image)
+                        self.note='송출 중 · 최대 10 fps'
+                    self.stop.wait(max(0,.1-(time.monotonic()-start)))
+            except cv.error:
+                pass
+            finally:
+                if cap is not None:
+                    cap.release()
+            if self.stop.is_set():
+                return
+        self.note='카메라 오류 · 중지 후 다른 번호로 시작하세요'
+
+    def current(self):
+        frame=self.frame
+        return frame if frame and time.monotonic()-frame[0]<1.5 and not self.stop.is_set() else None
+
+
+def handler(feed):
+    class Handler(BaseHTTPRequestHandler):
+        timeout=4
+
+        def log_message(self,*args):
+            pass
+
+        def reply(self,status,data=b'',mime='text/plain'):
+            self.send_response(status)
+            self.send_header('Content-Type',mime)
+            self.send_header('Content-Length',str(len(data)))
+            self.send_header('Cache-Control','no-store')
+            self.send_header('Referrer-Policy','no-referrer')
+            self.send_header('X-Frame-Options','DENY')
+            self.send_header('Content-Security-Policy',"default-src 'none'; connect-src 'self'; img-src blob:; style-src 'unsafe-inline'; script-src 'unsafe-inline'; frame-ancestors 'none'")
+            self.end_headers()
+            try:
+                self.wfile.write(data)
+            except OSError:
+                pass
+
+        def do_GET(self):
+            if self.headers.get('Host')!='%s:%s'%self.server.server_address:
+                return self.reply(403)
+            if self.path=='/':
+                return self.reply(200,PAGE,'text/html; charset=utf-8')
+            if self.path!='/frame':
+                return self.reply(404)
+            auth=self.headers.get('Authorization','').encode('latin1')
+            if not secrets.compare_digest(auth,('Bearer '+feed.key).encode()):
+                return self.reply(401)
+            frame=feed.current()
+            if frame is None:
+                return self.reply(503)
+            self.reply(200,frame[1],'image/jpeg')
+    return Handler
+
+
+class LAN(ThreadingHTTPServer):
+    def verify_request(self,request,client_address):
+        return private(client_address[0])
+
+
+def qr(url):
+    matrix=cv.QRCodeEncoder_create().encode(url)
+    return cv.resize(np.pad(matrix,4,constant_values=255),None,fx=6,fy=6,interpolation=cv.INTER_NEAREST)
+
+
+def photo(image):
+    return tk.PhotoImage(data=base64.b64encode(cv.imencode('.png',image)[1].tobytes()))
+
+
+def main():
+    root=tk.Tk()
+    root.title('Chamber · 웹캠 LAN v0.1.0')
+    root.option_add('*Font','{Malgun Gothic} 11')
+    panel=ttk.Frame(root,padding=18)
+    panel.pack()
+    ttk.Label(panel,text='웹캠 실시간 보기   /   같은 공유기 전용',font=('Malgun Gothic',16,'bold')).pack(anchor='w')
+    ttk.Label(panel,text='암호화되지 않은 HTTP 영상입니다. 신뢰하는 사설망에서만 사용하세요.').pack(anchor='w',pady=7)
+    row=ttk.Frame(panel)
+    row.pack(fill='x')
+    ttk.Label(row,text='노트북 IPv4').pack(side='left')
+    ips=addresses()
+    host=ttk.Combobox(row,values=ips,width=17)
+    host.set(ips[0] if ips else '')
+    host.pack(side='left',padx=6)
+    ttk.Label(row,text='카메라').pack(side='left')
+    index=ttk.Combobox(row,values=list(range(6)),width=3,state='readonly')
+    index.current(0)
+    index.pack(side='left',padx=6)
+    status=ttk.Label(panel,text='시작 후 휴대전화 카메라로 QR 코드를 스캔하세요.')
+    status.pack(pady=10)
+    view=ttk.Frame(panel)
+    view.pack()
+    preview=ttk.Label(view)
+    preview.pack(side='left',padx=6)
+    code=ttk.Label(view)
+    code.pack(side='left')
+    info=ttk.Label(panel,text='')
+    info.pack(pady=8)
+    feed=server=None
+
+    def stop():
+        nonlocal feed,server
+        if feed:
+            feed.stop.set()
+            server.shutdown()
+            server.server_close()
+            feed=server=None
+        for item in (preview,code):
+            item.configure(image='')
+            item.image=None
+        info.configure(text='')
+        status.configure(text='송출 중지됨')
+        start_button.configure(state='normal')
+        host.configure(state='normal')
+        index.configure(state='readonly')
+
+    def start():
+        nonlocal feed,server
+        ip=host.get().strip()
+        if not private(ip):
+            status.configure(text='노트북의 사설 IPv4 주소를 입력하세요.')
+            return
+        new=Feed()
+        try:
+            server=LAN((ip,PORT),handler(new))
+        except OSError:
+            status.configure(text='노트북 IPv4 주소 또는 포트 사용 여부를 확인하세요.')
+            return
+        feed=new
+        threading.Thread(target=server.serve_forever,args=(.1,),daemon=True).start()
+        threading.Thread(target=feed.capture,args=(int(index.get()),),daemon=True).start()
+        url=f'http://{ip}:{PORT}/'
+        code.image=photo(qr(url+'#'+feed.key))
+        code.configure(image=code.image)
+        info.configure(text=f'직접 입력   {url}     접속 코드   {feed.key}')
+        for item in (start_button,host,index):
+            item.configure(state='disabled')
+
+    def refresh():
+        if feed:
+            frame=feed.current()
+            if frame:
+                image=frame[2]
+                preview.image=photo(cv.resize(image,(384,round(384*image.shape[0]/image.shape[1]))))
+                preview.configure(image=preview.image)
+            else:
+                preview.configure(image='')
+            status.configure(text=feed.note if frame or not feed.frame else '신호 없음 · 중지 후 다시 시작하세요')
+        root.after(180,refresh)
+
+    start_button=ttk.Button(row,text='시작',command=start)
+    start_button.pack(side='left',padx=5)
+    ttk.Button(row,text='중지',command=stop).pack(side='left')
+    root.protocol('WM_DELETE_WINDOW',lambda:(stop(),root.destroy()))
+    refresh()
+    root.mainloop()
+
+
+def smoke():
+    import urllib.request
+    feed=Feed()
+    url='http://192.168.1.10:18080/#'+feed.key
+    assert cv.QRCodeDetector().detectAndDecode(qr(url))[0]==url
+    root=tk.Tk()
+    root.withdraw()
+    photo(qr(url))
+    root.destroy()
+    with ThreadingHTTPServer(('127.0.0.1',0),handler(feed)) as server:
+        threading.Thread(target=server.serve_forever,daemon=True).start()
+        address='http://%s:%s/'%server.server_address
+        client=urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        assert client.open(address).read()==PAGE
+        def get(key):
+            try:
+                return client.open(urllib.request.Request(address+'frame',headers={'Authorization':'Bearer '+key}))
+            except urllib.error.HTTPError as exc:
+                return exc
+        assert get('bad').code==401
+        assert get(feed.key).code==503
+        feed.frame=(time.monotonic(),cv.imencode('.jpg',qr(url))[1].tobytes(),None)
+        assert get(feed.key).read()==feed.frame[1]
+        feed.stop.set()
+        assert get(feed.key).code==503
+        server.shutdown()
+
+
+if __name__=='__main__':
+    smoke() if '--smoke' in sys.argv else main()

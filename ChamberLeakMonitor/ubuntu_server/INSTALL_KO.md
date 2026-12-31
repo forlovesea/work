@@ -1,5 +1,17 @@
 # Chamber Relay v0.0.1 · Ubuntu 20.04 설치 및 5인 시험
 
+## STEP 9 · 격리 MQTT 통합 시험
+
+설치된 Relay가 /readyz에서 HTTP 200을 반환하고, 로컬 Mosquitto의 chamber.passwd, chamber.acl 및 certs/chamber-ca.crt, chamber-server.crt, chamber-server.key가 준비된 서버에서 실행한다. 일반 사용자로 ubuntu_server 폴더에서 다음을 실행한다.
+
+```bash
+bash deploy/step9.sh
+```
+
+sudo 인증 이후 relay01, station01 순으로 MQTT 암호를 로컬 터미널에 입력한다. 화면에 표시되지 않는다. Ubuntu에서 unshare --net 권한, runuser, ip, ss 및 프로젝트 .venv가 필요하다. 외부 인터페이스가 없는 별도 네트워크 네임스페이스에서 같은 Mosquitto 실행 파일과 TLS·계정·ACL 파일을 읽어 임시 브로커를 구동한다. 임시 Relay와 SQLite, 인증 토큰을 사용한다. 기존 8765 서비스는 시험 전후 준비 상태만 조회한다. 운영 이력, retained 데이터, FCM 및 전원 제어를 건드리지 않는다. 네트워크 격리가 불가능하면 중단하며 운영 토픽으로 대체 시험하지 않는다.
+
+5개 WS와 REST에서 S1/S2 누수, 45.2W, 0W, 결측, 10초 STALE, 20초 OFFLINE, 복구를 검사한다. 각 누수의 저장 ACK와 중복 제거도 점검한다. STEP 9 PASS와 종료 후 원래 /readyz 결과를 확인한다. 이 결과는 내부 통합 시험에 한정한다. 운영 Relay의 MQTT 콜백 자체와 외부 WAN, 실물 장치, 영상 및 FCM을 인증하지 않는다. tests/test_step9.py는 브로커와 시간 경과를 생략한 로컬 회귀 시험이다.
+
 대상은 x86_64, 장치 CHAMBER_01 한 대, 사용자 5명이다. 이 폴더의 app.main이 설치 대상이다. 개발 PC의 ubuntu_server.mock은 배포하지 않는다. 기존 Android mockDebug와 Windows Simulator는 실서버용 클라이언트가 아니다.
 
 ## 1. 내려받기

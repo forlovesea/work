@@ -1,5 +1,11 @@
 # Chamber Relay v0.0.1 · Ubuntu 20.04 설치 및 5인 시험
 
+## STEP 10 · 외부 공개 전 로컬 HTTPS/WSS 시험
+
+STEP 9 통과 후 ubuntu_server에서 `sudo bash deploy/step10-local.sh`를 실행한다. sudo로 실행하기 전 스크립트를 검토한다. 이 서버의 기존 batterywatch-ip 인증서와 최초 발급 토큰 파일이 필요하다. 토큰을 교체했거나 원문 파일을 삭제했다면 시험을 위해 기존 토큰을 복원하지 않는다.
+
+임시 Nginx가 127.0.0.1:11443에서만 상태 조회와 상태 WS를 프록시한다. 기존 웹서버와 설정 파일은 변경하지 않는다. 기존 인증서의 IPv4 SAN과 시스템 신뢰 체인을 검사하며 TCP는 루프백으로만 연결한다. 서비스 로그인 정보나 인증서 개인키를 출력하지 않는다. 5명 상태 수신 및 하트비트 확인 후 임시 프로세스와 설정을 정리한다. 마지막 STEP 10 LOCAL PASS는 외부망, 영상, 알람 푸시 또는 제어 시험 결과가 아니다.
+
 ## STEP 9 · 격리 MQTT 통합 시험
 
 설치된 Relay가 /readyz에서 HTTP 200을 반환하고, 로컬 Mosquitto의 chamber.passwd, chamber.acl 및 certs/chamber-ca.crt, chamber-server.crt, chamber-server.key가 준비된 서버에서 실행한다. 일반 사용자로 ubuntu_server 폴더에서 다음을 실행한다.

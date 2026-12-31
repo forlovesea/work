@@ -10,6 +10,12 @@ import tkinter as tk
 from tkinter import ttk
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
+import os
+from urllib.parse import quote
+
+os.environ['OPENCV_FFMPEG_CAPTURE_OPTIONS']='rtsp_transport;tcp'
+os.environ['OPENCV_LOG_LEVEL']='SILENT'
+os.environ['OPENCV_FFMPEG_LOGLEVEL']='-8'
 import cv2 as cv
 import numpy as np
 
@@ -80,12 +86,57 @@ poll()
 </script></html>""".encode()
 
 
+def tapo_url(ip,user,password,stream):
+    if not private(ip) or not user or not password or stream not in ('stream1','stream2'):
+        raise ValueError()
+    return f"rtsp://{quote(user,safe='')}:{quote(password,safe='')}@{ip}:554/{stream}"
+
+
 class Feed:
     def __init__(self):
         self.key = f'{secrets.randbelow(10**10):010d}'
         self.frame = None
         self.stop = threading.Event()
         self.note = '카메라 연결 중'
+
+    def network(self, ip, url):
+        while not self.stop.is_set():
+            cap=None
+            try:
+                self.note='C320WS · 연결 중'
+                with socket.create_connection((ip,554),timeout=3):
+                    pass
+                cap=cv.VideoCapture(url,cv.CAP_FFMPEG,[
+                    cv.CAP_PROP_OPEN_TIMEOUT_MSEC,5000,cv.CAP_PROP_READ_TIMEOUT_MSEC,3500])
+                if not cap.isOpened():
+                    self.note='RTSP 연결 실패 · 카메라 계정과 스트림 확인 · 재시도 중'
+                else:
+                    last=0
+                    while not self.stop.is_set():
+                        ok,image=cap.read()
+                        if not ok:
+                            break
+                        now=time.monotonic()
+                        if now-last<.095:
+                            continue
+                        last=now
+                        h,w=image.shape[:2]
+                        if w>960:
+                            image=cv.resize(image,(960,round(h*960/w)))
+                        ok,jpg=cv.imencode('.jpg',image,[cv.IMWRITE_JPEG_QUALITY,72])
+                        if ok:
+                            self.frame=(now,jpg.tobytes(),image)
+                            self.note=f'C320WS 연결됨 · 입력 {w}×{h} · 최대 10 fps'
+                    self.note='영상 신호 없음 · 재연결 중'
+            except OSError:
+                self.note='카메라 IP 또는 554 포트 확인 · 재시도 중'
+            except cv.error:
+                self.note='RTSP 디코딩 실패 · 재시도 중'
+            finally:
+                self.frame=None
+                if cap is not None:
+                    cap.release()
+            self.stop.wait(4)
 
     def capture(self, index):
         for backend in (cv.CAP_DSHOW, cv.CAP_MSMF):
@@ -177,11 +228,11 @@ def photo(image):
 
 def main():
     root=tk.Tk()
-    root.title('Chamber · 웹캠 LAN v0.1.0')
+    root.title('Chamber · Tapo C320WS LAN v0.2.0')
     root.option_add('*Font','{Malgun Gothic} 11')
     panel=ttk.Frame(root,padding=18)
     panel.pack()
-    ttk.Label(panel,text='웹캠 실시간 보기   /   같은 공유기 전용',font=('Malgun Gothic',16,'bold')).pack(anchor='w')
+    ttk.Label(panel,text='Tapo C320WS   /   같은 공유기 전용',font=('Malgun Gothic',16,'bold')).pack(anchor='w')
     ttk.Label(panel,text='암호화되지 않은 HTTP 영상입니다. 신뢰하는 사설망에서만 사용하세요.').pack(anchor='w',pady=7)
     row=ttk.Frame(panel)
     row.pack(fill='x')
@@ -191,9 +242,18 @@ def main():
     host.set(ips[0] if ips else '')
     host.pack(side='left',padx=6)
     ttk.Label(row,text='카메라').pack(side='left')
-    index=ttk.Combobox(row,values=list(range(6)),width=3,state='readonly')
+    index=ttk.Combobox(row,values=['stream2','stream1']+[f'USB {i}' for i in range(6)],width=10,state='readonly')
     index.current(0)
     index.pack(side='left',padx=6)
+    fields=ttk.Frame(panel)
+    fields.pack(fill='x',pady=8)
+    entries=[]
+    for name in ('카메라 IPv4','카메라 계정','카메라 암호'):
+        ttk.Label(fields,text=name).pack(side='left')
+        box=ttk.Entry(fields,width=16,show='*' if len(entries)==2 else '')
+        box.pack(side='left',padx=5)
+        entries.append(box)
+    camera,user,password=entries
     status=ttk.Label(panel,text='시작 후 휴대전화 카메라로 QR 코드를 스캔하세요.')
     status.pack(pady=10)
     view=ttk.Frame(panel)
@@ -221,6 +281,8 @@ def main():
         start_button.configure(state='normal')
         host.configure(state='normal')
         index.configure(state='readonly')
+        for field in entries:
+            field.configure(state='normal')
 
     def start():
         nonlocal feed,server
@@ -228,6 +290,18 @@ def main():
         if not private(ip):
             status.configure(text='노트북의 사설 IPv4 주소를 입력하세요.')
             return
+        source=index.get()
+        if source.startswith('USB'):
+            args=(int(source[-1]),)
+        else:
+            cam=camera.get().strip()
+            try:
+                if cam==ip:
+                    raise ValueError()
+                args=(cam,tapo_url(cam,user.get().strip(),password.get(),source))
+            except ValueError:
+                status.configure(text='노트북과 다른 카메라 사설 IPv4 및 카메라 계정·암호를 확인하세요.')
+                return
         new=Feed()
         try:
             server=LAN((ip,PORT),handler(new))
@@ -236,12 +310,14 @@ def main():
             return
         feed=new
         threading.Thread(target=server.serve_forever,args=(.1,),daemon=True).start()
-        threading.Thread(target=feed.capture,args=(int(index.get()),),daemon=True).start()
+        password.delete(0,'end')
+        target=feed.capture if source.startswith('USB') else feed.network
+        threading.Thread(target=target,args=args,daemon=True).start()
         url=f'http://{ip}:{PORT}/'
         code.image=photo(qr(url+'#'+feed.key))
         code.configure(image=code.image)
         info.configure(text=f'직접 입력   {url}     접속 코드   {feed.key}')
-        for item in (start_button,host,index):
+        for item in (start_button,host,index,*entries):
             item.configure(state='disabled')
 
     def refresh():
@@ -266,6 +342,8 @@ def main():
 
 def smoke():
     import urllib.request
+    assert cv.videoio_registry.hasBackend(cv.CAP_FFMPEG)
+    assert tapo_url('192.168.0.2','a@b','p:/#','stream2')=='rtsp://a%40b:p%3A%2F%23@192.168.0.2:554/stream2'
     feed=Feed()
     url='http://192.168.1.10:18080/#'+feed.key
     assert cv.QRCodeDetector().detectAndDecode(qr(url))[0]==url

@@ -23,6 +23,15 @@ ubuntu_server에서 일반 사용자로 실행한다.
 
 ## 배포 준비 사항
 
+초기 설치본 c5ab2202에만 적용한다. git pull 후 ubuntu_server에서 아래 명령을 순서대로 실행한다. 첫 명령은 서비스와 파일 버전을 확인한다. CHECK PASS이면 짧은 Relay 재시작이 가능한 시간에 두 번째 명령으로 적용한다.
+
+```bash
+sudo /opt/chamber-relay/venv/bin/python -I deploy/step10_mobile.py
+sudo /opt/chamber-relay/venv/bin/python -I deploy/step10_mobile.py --apply
+```
+
+기존 main.py와 relay.env는 /var/backups/chamber-relay 하위 root 전용 경로에 보관한다. 설정 파일에는 비밀번호가 있으므로 공유하지 않는다. 재시작 후 준비 상태 또는 비인증 접근 차단 검사가 실패하면 기존 파일 복원과 재시작을 시도한다. 전원 차단이나 강제 종료 시 수동 복구가 필요할 수 있다. DB, MQTT 설정, Nginx, 방화벽은 수정하지 않는다. 적용 후 외부 공개 없이 로컬 REST의 인증 요구 여부만 검사한다. 기존 코드와 새 설치본의 버전이 다르면 자동 설치를 중단한다.
+
 MOBILE_DIR이 없으면 모바일 인증은 비활성이다. 추후 설치본과 별도 시험 환경을 동기화한 뒤 chamberrelay만 읽고 쓰는 등록 경로를 사용한다. 예를 들어 /var/lib/chamber-relay/mobile을 MOBILE_DIR에 지정한다. 같은 경로와 서비스 계정으로 app.mobile 모듈을 실행해 관리한다. 아래 예시는 업데이트가 적용된 서버에서만 쓸 수 있으며 재발급은 기존 휴대폰 연결을 해제한다.
 
 ```bash

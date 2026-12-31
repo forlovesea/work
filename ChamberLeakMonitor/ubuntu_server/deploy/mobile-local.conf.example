@@ -1,0 +1,40 @@
+# Inside nginx http {}. Loopback staging only. Do not share a port with step10-local.
+limit_req_zone $binary_remote_addr zone=chamber_mobile:1m rate=10r/s;
+limit_conn_zone $binary_remote_addr zone=chamber_streams:1m;
+server {
+    listen 127.0.0.1:11443 ssl;
+    server_name _;
+    ssl_certificate /etc/letsencrypt/live/batterywatch-ip/fullchain.pem;
+    ssl_certificate_key /etc/letsencrypt/live/batterywatch-ip/privkey.pem;
+    ssl_protocols TLSv1.2 TLSv1.3;
+    client_max_body_size 1k;
+    access_log off;
+    add_header Cache-Control "no-store" always;
+    add_header X-Content-Type-Options nosniff always;
+    limit_req zone=chamber_mobile burst=30 nodelay;
+    limit_req_status 429;
+    limit_conn chamber_streams 20;
+    proxy_buffering off;
+    proxy_http_version 1.1;
+    proxy_read_timeout 45s;
+    proxy_send_timeout 10s;
+    location ~ ^/mobile/v1/(enroll|refresh|logout)$ {
+        limit_except POST { deny all; }
+        proxy_set_header Upgrade "";
+        proxy_set_header Connection close;
+        proxy_pass http://127.0.0.1:8765;
+    }
+    location ~ ^/mobile/v1/(state|events)$ {
+        limit_except GET { deny all; }
+        proxy_set_header Upgrade "";
+        proxy_set_header Connection close;
+        proxy_pass http://127.0.0.1:8765;
+    }
+    location = /mobile/v1/ws/state {
+        limit_except GET { deny all; }
+        proxy_set_header Upgrade $http_upgrade;
+        proxy_set_header Connection "upgrade";
+        proxy_pass http://127.0.0.1:8765;
+    }
+    location / { return 404; }
+}

@@ -5,6 +5,7 @@ from typing import Literal
 from fastapi import FastAPI,Header,HTTPException,WebSocket,WebSocketDisconnect,Depends
 from pydantic import BaseModel,Field
 from .setup import digest
+from .mobile import Sessions, mount
 from .relay import Relay,DEVICE,uid,utc
 
 API='/api/v1'
@@ -18,7 +19,7 @@ class Command(BaseModel):
 class Token(BaseModel):
     token:str=Field(min_length=20,max_length=4096)
 
-def create(test=None):
+def create(test=None, mobile_dir=None):
     @asynccontextmanager
     async def lifespan(app):
         if test:
@@ -29,6 +30,11 @@ def create(test=None):
         app.state.relay=r
         app.state.keys=keys
         await r.start()
+        directory=mobile_dir if test else os.getenv('MOBILE_DIR')
+        app.state.mobile=None
+        if directory:
+            app.state.mobile=Sessions(Path(directory),r.store)
+            app.state.mobile.rows=await r.store.all('mobile')
         if test:r.broker=broker
         elif os.getenv('MQTT_HOST'):
             from .broker import Broker
@@ -46,6 +52,7 @@ def create(test=None):
             await r.store.close()
 
     app=FastAPI(title='Chamber Relay',version='0.0.1',lifespan=lifespan,docs_url=None,redoc_url=None)
+    mount(app)
     def who(auth):
         if not auth.startswith('Bearer '):return None
         return app.state.keys.get(digest(auth[7:]))

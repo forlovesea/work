@@ -30,6 +30,33 @@ def make_certificate(tmp_path):
                                           serialization.NoEncryption()))
     return pem,private
 
+def test_mobile_tls_changed_payload(tmp_path, monkeypatch):
+    import pytest
+    original = Relay.ingest
+    async def with_changed_power(self, topic, data):
+        ok = await original(self, topic, data)
+        if ok and topic == 'event' and self.state['state_seq'] == 1:
+            self.rev += 1
+            changed = self.snapshot()
+            changed['data']['power']['watts'] = 999
+            self.broadcast(changed)
+        return ok
+    monkeypatch.setattr(Relay, 'ingest', with_changed_power)
+    with pytest.raises(RuntimeError, match=r"Status mismatch: .*power"):
+        test_mobile_tls(tmp_path)
+
+def test_mobile_tls_transition(tmp_path, monkeypatch):
+    # Reproduce the extra online snapshot emitted by Relay.tick between frames.
+    original = Relay.ingest
+    async def with_transition(self, topic, data):
+        ok = await original(self, topic, data)
+        if ok and topic == 'event' and self.state['state_seq'] == 1:
+            self.rev += 1
+            self.broadcast(self.snapshot())
+        return ok
+    monkeypatch.setattr(Relay, 'ingest', with_transition)
+    test_mobile_tls(tmp_path)
+
 def test_mobile_tls(tmp_path):
     from mobile_probe import exercise
     pem,private=make_certificate(tmp_path)

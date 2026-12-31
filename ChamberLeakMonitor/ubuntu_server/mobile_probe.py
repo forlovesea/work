@@ -103,17 +103,36 @@ async def exercise(folder, address, context, direct=None):
             jpeg=(Path(__file__).parent/'tests'/'fixture.jpg').read_bytes()
             clock=asyncio.get_running_loop().time
             timing={'state':[], 'incident':[], 'jpeg':[]}
+            previous={}
+            repeats=0
 
             async def receive_state(ws, expected, start, first):
+                nonlocal repeats
                 pending={'state','incident'} if first else {'state'}
                 while pending:
                     msg=json.loads(await ws.recv())
                     kind=msg['type']
                     if kind=='heartbeat':
                         continue
+                    if kind=='state':
+                        prior=previous.get(ws)
+                        data=msg.get('data')
+                        revision=msg['revision']
+                        check(msg.get('online') is True and isinstance(data,dict),'Station offline')
+                        if prior:
+                            check(revision>prior['revision'],'Non-increasing state revision')
+                            # Relay.tick can republish the same payload on transition to online.
+                            if data==prior['data']:
+                                previous[ws]=msg
+                                repeats+=1
+                                continue
                     check(kind in pending,'Unexpected or duplicate message')
                     if kind=='state':
-                        check(msg['data']==expected,'Status mismatch')
+                        check(data==expected,
+                              f"Status mismatch: expected seq={expected['state_seq']}, "
+                              f"received seq={data.get('state_seq')}, revision={revision}, "
+                              f"fields={sorted(k for k in expected.keys() | data.keys() if expected.get(k)!=data.get(k))}")
+                        previous[ws]=msg
                     else:
                         check(msg['data']['event_id']==event['event_id'],'Wrong event')
                     timing[kind].append((clock()-start)*1000)
@@ -136,6 +155,7 @@ async def exercise(folder, address, context, direct=None):
                     await asyncio.gather(*(receive_video(v,frame_start) for v in videos))
                 await asyncio.wait_for(asyncio.gather(publish(),*(
                     receive_state(ws,status,start,seq==1) for ws in clients)),6)
+            print(f'Repeated online snapshots excluded: {repeats}')
             for kind,values in timing.items():
                 print(f'Loopback {kind}: n={len(values)} max={max(values):.2f} ms')
             print('Single TLS port: station + 5 state + 5 video, 25 JPEG deliveries PASS')

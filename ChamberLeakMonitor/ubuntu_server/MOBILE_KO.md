@@ -1,5 +1,9 @@
 # Android 직접 접속 준비 · 읽기 전용 시험판
 
+## STEP 10-6 · 모바일 TLS 격리 시험
+
+Ubuntu 설치본 적용 후 ubuntu_server 폴더에서 일반 사용자로 `bash deploy/step10-mobile-tls.sh`를 실행한다. sudo는 별도 네트워크 공간과 임시 Nginx 구동에만 사용한다. 운영 Relay는 시작 전과 종료 후 /readyz로 확인한다. 기존 batterywatch-ip 인증서의 IPv4 SAN과 신뢰 체인을 검사하고 임시 Relay, 메모리 DB 및 임시 사용자 5명으로 등록, 조회, WSS 누수 수신, 갱신, 로그아웃, 기기 폐기와 다른 계정의 세션 유지를 검사한다. 운영 계정, MQTT, 실제 제어 및 FCM은 사용하지 않는다. 11443은 격리된 루프백에서만 열린다. STEP 10 MOBILE TLS PASS는 인터넷이나 실제 기기에서의 성공을 뜻하지 않는다.
+
 사내 노트북용 OpenVPN은 유지한다. Android에는 별도 VPN 앱을 요구하지 않는다. 휴대폰은 HTTPS와 WSS로만 통신하고 MQTT, RTSP, 카메라 계정 및 초기 관리 토큰은 전달하지 않는다. 현재 단계는 서버 코드 시험이다. v0.0.1 모의 APK에는 아래 기능이 없다.
 
 ## 기존 서버에 영향을 주지 않는 회귀 시험

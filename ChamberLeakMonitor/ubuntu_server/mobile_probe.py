@@ -1,0 +1,136 @@
+"""Test the mobile API with temporary users and no production store or broker."""
+import asyncio
+import http.client
+import ipaddress
+import json
+import os
+from pathlib import Path
+import socket
+import ssl
+import sys
+import tempfile
+from contextlib import AsyncExitStack
+
+import uvicorn
+import websockets
+
+from app.main import create
+from app.mobile import PREFIX, USERS, issue
+from app.relay import Relay, uid, utc
+
+
+def check(ok, message):
+    if not ok:
+        raise RuntimeError(message)
+
+
+def fixture(name):
+    path = Path(__file__).resolve().parents[1]/'protocol'/'fixtures'/(name+'.json')
+    return json.loads(path.read_text(encoding='utf8'))[0]
+
+
+async def exercise(folder, address, context, direct=None):
+    phones = folder/'phones'
+    relay = Relay(':memory:')
+    app = create((relay, {}, None), mobile_dir=phones)
+    port = 11443
+    options = {}
+    if direct:
+        port, options = direct
+    server = uvicorn.Server(uvicorn.Config(
+        app, host='127.0.0.1', port=port if direct else 8765,
+        log_level='error', access_log=False, **options))
+    task = asyncio.create_task(server.serve())
+    try:
+        for _ in range(120):
+            if server.started:
+                break
+            await asyncio.sleep(.05)
+        check(server.started, 'Temporary Relay did not start')
+
+        def request(path, token, expected, method):
+            conn = http.client.HTTPSConnection(address, port, timeout=5, context=context)
+            try:
+                raw = socket.create_connection(('127.0.0.1',port),timeout=5)
+                conn.sock = context.wrap_socket(raw,server_hostname=address)
+                headers = {'Authorization':'Bearer '+token} if token else {}
+                conn.request(method,path,headers=headers)
+                response = conn.getresponse()
+                check(response.status == expected, f'{method} {path}: HTTP {response.status}, expected {expected}')
+                body = response.read()
+                return json.loads(body) if expected == 200 else None
+            finally:
+                conn.close()
+
+        async def api(path, token=None, expected=200, method='GET'):
+            return await asyncio.to_thread(request, path, token, expected, method)
+
+        await api(PREFIX+'/state',expected=401)
+        if not direct:
+            for path in ('/readyz','/api/v1/devices','/openapi.json','/api/v1/devices/CHAMBER_01/power/commands'):
+                await api(path,expected=404)
+            print('Nginx blocked non-mobile routes PASS')
+        async with AsyncExitStack() as stack:
+            clients = []
+            sessions = []
+            for user in USERS:
+                code = issue(phones,user)
+                session = await api(PREFIX+'/enroll',code,200,'POST')
+                check(session['user']==user,'Wrong account')
+                if not clients:
+                    await api(PREFIX+'/enroll',code,401,'POST')
+                token = session['access_token']
+                state = await api(PREFIX+'/state',token)
+                ws = await stack.enter_async_context(websockets.connect(
+                    f'wss://{address}:{port}{PREFIX}/ws/state',host='127.0.0.1',port=port,
+                    server_hostname=address,ssl=context,proxy=None,close_timeout=2,open_timeout=5,
+                    additional_headers={'Authorization':'Bearer '+token}))
+                check(json.loads(await asyncio.wait_for(ws.recv(),5))==state,'Snapshot mismatch')
+                clients.append(ws)
+                sessions.append(session)
+            print('Enrollment, HTTPS and WSS 5/5 PASS')
+            status = fixture('status')
+            status.update(ts=utc(),session_id=uid(),state_seq=1,mode='simulator')
+            status['power']['meter_observed_at']=utc()
+            check(await relay.ingest('status',status),'Status rejected')
+            event = dict(fixture('event'),event_id=uid(),ts=utc(),session_id=status['session_id'])
+            check(await relay.ingest('event',event),'Incident rejected')
+
+            async def verify(ws):
+                got=set()
+                while len(got)<2:
+                    msg=json.loads(await ws.recv())
+                    if msg['type']=='state' and msg['data']==status:
+                        got.add('state')
+                    if msg['type']=='incident' and msg['data']['event_id']==event['event_id']:
+                        got.add('incident')
+            await asyncio.wait_for(asyncio.gather(*(verify(ws) for ws in clients)),6)
+            for s in sessions:
+                events=await api(PREFIX+'/events',s['access_token'])
+                check(events['items'][0]['event_id']==event['event_id'],'History mismatch')
+            print('Live state, incident and history 5/5 PASS')
+            await asyncio.sleep(1)
+            old=sessions[0]
+            fresh=await api(PREFIX+'/refresh',old['refresh_token'],200,'POST')
+            await api(PREFIX+'/refresh',old['refresh_token'],401,'POST')
+            await api(PREFIX+'/state',old['access_token'],401)
+            await api(PREFIX+'/logout',fresh['access_token'],200,'POST')
+            await api(PREFIX+'/state',fresh['access_token'],401)
+            issue(phones,USERS[1],revoke=True)
+            await api(PREFIX+'/state',sessions[1]['access_token'],401)
+            await asyncio.wait_for(clients[1].wait_closed(),6)
+            check(clients[1].close_code==1008,'Revoked WS not closed by policy')
+            await api(PREFIX+'/state',sessions[2]['access_token'])
+            print('Rotation, logout, lost phone isolation PASS')
+    finally:
+        server.should_exit=True
+        await task
+
+
+if __name__=='__main__':
+    check(sys.platform=='linux' and os.geteuid()!=0 and len(sys.argv)==3 and
+          os.readlink('/proc/self/ns/net')==sys.argv[2] and
+          [n for _,n in socket.if_nameindex()]==['lo'],'Run bash deploy/step10-mobile-tls.sh')
+    with tempfile.TemporaryDirectory() as tmp:
+        asyncio.run(exercise(Path(tmp),str(ipaddress.IPv4Address(sys.argv[1])),ssl.create_default_context()))
+    print('STEP 10 MOBILE TLS PASS')

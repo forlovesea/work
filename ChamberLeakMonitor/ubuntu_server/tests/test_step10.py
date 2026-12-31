@@ -13,7 +13,7 @@ from app.main import create
 from app.relay import Relay
 from app.setup import digest, provision
 
-def test_local_tls(tmp_path):
+def make_certificate(tmp_path):
     key=rsa.generate_private_key(public_exponent=65537,key_size=2048)
     name=x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME,'test')])
     now=datetime.datetime.now(datetime.timezone.utc)
@@ -28,6 +28,19 @@ def test_local_tls(tmp_path):
     private=tmp_path/'test.key'
     private.write_bytes(key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,
                                           serialization.NoEncryption()))
+    return pem,private
+
+def test_mobile_tls(tmp_path):
+    from mobile_probe import exercise
+    pem,private=make_certificate(tmp_path)
+    with socket.socket() as sock:
+        sock.bind(('127.0.0.1',0))
+        port=sock.getsockname()[1]
+    asyncio.run(exercise(tmp_path,'192.0.2.1',ssl.create_default_context(cafile=str(pem)),
+                         (port,dict(ssl_certfile=str(pem),ssl_keyfile=str(private)))))
+
+def test_local_tls(tmp_path):
+    pem,private=make_certificate(tmp_path)
     tokens=provision(tmp_path/'hashes')
     relay=Relay(':memory:')
     app=create((relay,{digest(t):u for u,t in tokens.items()},None))

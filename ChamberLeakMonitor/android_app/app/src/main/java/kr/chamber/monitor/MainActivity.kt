@@ -45,7 +45,7 @@ class MainActivity : ComponentActivity() {
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(12.dp)) {
         Text("CHAMBER 01   /   SIMULATION",style=MaterialTheme.typography.titleMedium)
-        Text("출력 $output    "+wattsText(meter,last),style=MaterialTheme.typography.headlineLarge)
+        PowerStatus(output,wattsText(meter,last))
         Text("$meter   ·   마지막 유효값 $last W")
         if (s1=="WET" || s2=="WET") {
             Text(if(ack) "누수 지속 · 확인됨" else "긴급 누수 경보",color=Color.Red)
@@ -72,13 +72,13 @@ class MainActivity : ComponentActivity() {
             }) { Text(v) }
         }
         Row {
-            for(v in listOf("ON","OFF")) Button(enabled=v=="OFF" || dry,onClick={requested=v}) { Text(v) }
+            for(v in listOf("ON","OFF")) Button(colors=powerButtonColors(v),enabled=v=="OFF" || dry,onClick={requested=v}) { Text(v) }
         }
         Text("모의 이력\n$history")
     }
     if(requested!="") AlertDialog(onDismissRequest={requested=""},title={Text("모의 출력 $requested")},
         text={OutlinedTextField(value=reason,onValueChange={reason=it},label={Text("제어 사유")})},
-        confirmButton={TextButton(enabled=reason.isNotBlank() && (requested=="OFF" || dry),onClick={
+        confirmButton={Button(colors=powerButtonColors(requested),enabled=reason.isNotBlank() && (requested=="OFF" || dry),onClick={
             output=requested
             history="모의 $output · $reason\n"+history.take(1000)
             requested=""

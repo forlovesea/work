@@ -92,7 +92,7 @@ fun notifyLeak(context: Context,event:JSONObject){
     }
     Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
         for(action in listOf("OFF","ON")){
-            Button(enabled=ready && !sending,onClick={desired=action;reason=""}){Text("시험 $action")}
+            Button(colors=powerButtonColors(action),enabled=ready && !sending,onClick={desired=action;reason=""}){Text("시험 $action")}
         }
     }
     if(desired.isNotEmpty()){
@@ -104,7 +104,7 @@ fun notifyLeak(context: Context,event:JSONObject){
                 if(!ready)Text(block.orEmpty())
             }},
             dismissButton={TextButton(onClick={desired=""}){Text("취소")}},
-            confirmButton={Button(enabled=ready && !sending && reason.isNotBlank() && (user!="guest" || author.isNotBlank()),onClick={
+            confirmButton={Button(colors=powerButtonColors(desired),enabled=ready && !sending && reason.isNotBlank() && (user!="guest" || author.isNotBlank()),onClick={
                 if(sending || !ready || desired.isEmpty())return@Button
                 val body=JSONObject().put("desired",desired).put("session_id",session)
                     .put("confirmed",true).put("reason",reason.trim()).put("author",author.trim()).put("manual",true).toString()

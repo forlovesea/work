@@ -222,7 +222,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
-        Text("챔버 누수 감시   v0.0.15",style=MaterialTheme.typography.headlineSmall)
+        Text("챔버 누수 감시   v0.0.16",style=MaterialTheme.typography.headlineSmall)
         Text(status)
         if(active && connectionIssue.isNotEmpty()){
             Text(connectionIssue)
@@ -271,7 +271,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 }
                 val p=d.getJSONObject("power")
                 val watts=if(age<10000 && p.optString("meter_quality")=="VALID") p.optString("watts") else "--"
-                Text("출력 "+(if(age<10000) p.optString("output") else "UNKNOWN")+"    $watts W    "+(if(age<10000) p.optString("meter_quality") else "STALE"))
+                PowerStatus(if(age<10000) p.optString("output") else "UNKNOWN","$watts W    "+(if(age<10000) p.optString("meter_quality") else "STALE"))
                 if(!p.isNull("meter_observed_at")) Text("마지막 유효 조회 "+p.optString("meter_observed_at"))
                 if(d.optString("mode")=="simulator") Text("센서 모의 시험 · 펌프 운전 판단 금지")
 

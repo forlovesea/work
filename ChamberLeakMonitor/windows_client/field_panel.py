@@ -14,6 +14,13 @@ from .journal import amend,desktop,records
 EMPTY=dict(output='UNKNOWN',watts=None,meter_quality='UNKNOWN',meter_observed_at=None,last_watts=None,quality='UNKNOWN')
 
 
+POWER_COLORS={
+    'ON':('#BCEACB','#14532D','#E1F3E7'),
+    'OFF':('#FFC7C7','#821D2A','#FBE6E6'),
+    'UNKNOWN':('#E5E7EB','#374151','#E5E7EB'),
+}
+
+
 class Panel:
     def __init__(self,book,private,db=None):
         if db is None:
@@ -49,8 +56,13 @@ class Panel:
         self.user=entry(r,'TP-Link ID',width=22)
         self.password=entry(r,'암호',True)
         self.connect=button(r,'조회 시작',self.toggle)
-        self.power=ttk.Label(row(),text='미연결',font=('Malgun Gothic',13,'bold'))
-        self.power.pack(side='left')
+        r=row()
+        ttk.Label(r,text='P110M',font=('Malgun Gothic',12,'bold')).pack(side='left',padx=4)
+        self.power=tk.Label(r,text='출력 미확인',font=('Malgun Gothic',12,'bold'),
+                            bg=POWER_COLORS['UNKNOWN'][0],fg=POWER_COLORS['UNKNOWN'][1],padx=12,pady=3)
+        self.power.pack(side='left',padx=6)
+        self.meter=ttk.Label(r,font=('Malgun Gothic',12,'bold'))
+        self.meter.pack(side='left')
         self.detail=ttk.Label(row())
         self.detail.pack(side='left')
         r=row()
@@ -62,8 +74,16 @@ class Panel:
         r=row()
         self.reason=entry(r,'제어 사유',width=26)
         button(r,'긴급 조치',self.urgent)
-        self.on=button(r,'시험 ON',lambda:self.command('ON'))
-        self.off=button(r,'시험 OFF',lambda:self.command('OFF'))
+        def power_button(target):
+            fill,ink,muted=POWER_COLORS[target]
+            widget=tk.Button(r,text='시험 '+target,command=lambda:self.command(target),
+                font=('Malgun Gothic',11,'bold'),width=9,pady=4,relief='flat',borderwidth=1,
+                bg=muted,fg=ink,activebackground=fill,activeforeground=ink,
+                disabledforeground='#667085',state='disabled',takefocus=True)
+            widget.pack(side='left',padx=4)
+            return widget
+        self.on=power_button('ON')
+        self.off=power_button('OFF')
         self.result=ttk.Label(r,text='읽기 전용')
         self.result.pack(side='left')
         r=row()
@@ -316,9 +336,13 @@ class Panel:
             self.test.set(False)
             self.disarm()
         for b,t in ((self.on,'ON'),(self.off,'OFF')):
-            b.configure(state='normal' if self.ready(t) and not self.busy else 'disabled')
+            enabled=self.ready(t) and not self.busy
+            b.configure(state='normal' if enabled else 'disabled',bg=POWER_COLORS[t][0 if enabled else 2])
         watts=p['watts'] if p['watts'] is not None else '--'
-        self.power.configure(text=f"P110M   {p['output']}     {watts} W   /   {p['meter_quality']}   "+(self.plug.error if self.plug else ''))
+        output=p['output']
+        fill,ink,_=POWER_COLORS.get(output,POWER_COLORS['UNKNOWN'])
+        self.power.configure(text='출력 '+(output if output in ('ON','OFF') else '미확인'),bg=fill,fg=ink)
+        self.meter.configure(text=f"{watts} W   /   {p['meter_quality']}   "+(self.plug.error if self.plug else ''))
         self.detail.configure(text=f"마지막 유효 측정   {p['last_watts'] if p['last_watts'] is not None else '--'} W   {p['meter_observed_at'] or ''}")
         s=self.events.state
         self.banner.configure(text=f'모의 S1 {s[0]}    S2 {s[1]}    미종료 {len(rows)}건   /   누수와 수동 전원 제어 독립',

@@ -1,4 +1,4 @@
-"""Volatile, read-only sessions for a shared LAN QR. Owned by the TLS loop."""
+"""Volatile, control-enabled sessions for a shared LAN QR. Owned by the TLS loop."""
 import secrets
 import time
 from fastapi import HTTPException
@@ -9,6 +9,7 @@ from ubuntu_server.app.mobile import ACCESS
 class Guests:
     def __init__(self):
         self.code=secrets.token_urlsafe(24)
+        self.generation=secrets.token_hex(16)
         self.rows={}
 
     def matches(self,header):

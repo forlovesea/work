@@ -20,7 +20,7 @@ async def exercise(server):
         return {'Authorization':'Bearer '+token}
     async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=server.context)) as http:
         qr=server.shared(True)
-        assert qr==server.shared(True) and qr.startswith('CLM8|') and qr.endswith('|')
+        assert qr==server.shared(True) and qr.startswith('CLM9|') and qr.endswith('|shared')
         public=auth(qr.split('|')[2])
         private=auth(server.pairing('operator',account('alice','sample-only')).split('|')[2])
         assert (await http.post(base+'enroll',headers=private)).status==401
@@ -40,9 +40,52 @@ async def exercise(server):
         for path in ('bench','state','events'):
             assert (await http.get(base+path,headers=guest)).status==200
         body=dict(session_id='example',desired='ON',confirmed=True,reason='test')
-        assert (await http.post(base+'bench',headers={**guest,'Idempotency-Key':'0123456789abcdef'},json=body)).status==403
+        assert (await http.post(base+'bench',headers={**guest,'Idempotency-Key':'0123456789abcdef'},json=body)).status==409
         async with http.ws_connect(base+'ws/state',headers=guest) as ws, http.ws_connect(base+'ws/video',headers=guest) as video:
             await ws.receive_json()
+            from windows_client.station import Station
+            from windows_client.core import utc
+            from windows_client.webcam_lan import encode_frame
+            import numpy as np
+            import uuid
+            st=Station('127.0.0.1',server.token)
+            image=np.random.default_rng(1).integers(0,256,(540,960,3),dtype=np.uint8)
+            jpeg=encode_frame(image)[1].tobytes()
+            assert len(jpeg)<=262144
+            async with http.ws_connect(f'https://127.0.0.1:{server.port}/station/v1/ws/state',
+                                       headers=auth(server.token)) as station:
+                async def push(output,result=None,sensor='DRY'):
+                    power=dict(output=output,watts=7.2 if output=='ON' else 0.0,quality='VALID',
+                               meter_quality='VALID',meter_observed_at=utc(),last_watts=7.2)
+                    st.offer([sensor,'DRY'],power,jpeg)
+                    await station.send_json(dict(status=st.latest[0],events=list(st.pending.values()),
+                                                 bench=True,result=result))
+                    st.pending.clear()
+                    reply=await station.receive_json(timeout=5)
+                    assert reply['video']
+                    await station.send_bytes(jpeg)
+                    assert await video.receive_bytes(timeout=5)==jpeg
+                    while True:
+                        msg=await ws.receive_json(timeout=5)
+                        if msg.get('online') and msg['data']['state_seq']==st.seq:break
+                    assert msg['data']['power']['watts']==power['watts']
+                    return reply.get('command')
+                assert not await push('ON')
+                output='ON'
+                for desired in ('OFF','ON'):
+                    info=await (await http.get(base+'bench',headers=guest)).json()
+                    assert info['user']=='guest' and info['samples'] and info['can_on']
+                    body.update(session_id=st.sid,desired=desired)
+                    headers={**guest,'Idempotency-Key':str(uuid.uuid4())}
+                    assert (await http.post(base+'bench',headers=headers,json=body)).status==202
+                    cmd=await push(output)
+                    assert cmd['actor']=='guest' and cmd['desired']==desired and cmd['generation']
+                    output=desired
+                    assert not await push(output,dict(command_id=cmd['command_id'],state='SUCCEEDED'))
+                    assert (await (await http.get(base+'bench',headers=guest)).json())['last']['state']=='SUCCEEDED'
+                assert not await push('ON',sensor='WET')
+                assert (await ws.receive_json(timeout=5))['type']=='incident'
+                assert (await http.post(base+'bench',headers={**guest,'Idempotency-Key':str(uuid.uuid4())},json=body)).status==409
             server.shared(False)
             for stream in (ws,video):
                 async def closed():

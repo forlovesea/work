@@ -64,8 +64,12 @@ def test_panel_cycle(monkeypatch):
             return dict(actor='operator',desired=desired,session_id=st.sid,
                         reason='Android operator direct '+desired,command_id=str(uuid.uuid4()),
                         expires_at=(datetime.now(timezone.utc)+timedelta(seconds=8)).isoformat())
-        for desired in ('OFF','ON'):
+        st.shared_generation='current'
+        for desired in ('OFF','ON','OFF','ON'):
             cmd=packet(desired)
+            if getattr(st,'guest_test',False):cmd.update(actor='guest',generation='current')
+            if desired=='ON':st.guest_test=True
+            ui.receive(st,dict(cmd,actor='guest',generation='old'))
             ui.receive(st,dict(cmd,actor='viewer2'))
             ui.receive(st,dict(cmd,session_id='stale'))
             ui.allow.set(False)

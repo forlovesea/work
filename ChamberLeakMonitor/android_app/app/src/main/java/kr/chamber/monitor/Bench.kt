@@ -63,7 +63,8 @@ fun notifyLeak(context: Context,event:JSONObject){
     val user=snapshot?.optString("user").orEmpty()
     HorizontalDivider()
     Text("P110M 전원 제어 · 시험 부하",style=MaterialTheme.typography.titleLarge)
-    Text("등록 권한   "+user.ifEmpty { "미확인" })
+    Text("등록 권한   "+if(user=="guest") "공용 · 조회 및 제어" else user.ifEmpty { "미확인" })
+    val controller=user=="operator" || user=="guest"
     val last=snapshot?.optJSONObject("last")
     val state=last?.optString("state")
     if(last!=null) Text("최근 시험 요청  "+last.optString("desired")+" · "+state)
@@ -75,7 +76,7 @@ fun notifyLeak(context: Context,event:JSONObject){
         session.isEmpty() -> "현장 장치 오프라인 · Windows TLS 시작 및 WSS 상태를 확인하세요."
         snapshot==null || user.isEmpty() -> error
         !sameSession -> "현장 세션 갱신 중"
-        user=="operator" && common.isNotBlank() -> "Windows 확인 · "+common
+        controller && common.isNotBlank() -> "Windows 확인 · "+common
         else -> controlBlock(user,snapshot.optBoolean("can_off",snapshot.optBoolean("enabled")),videoReady,
             sending || state=="PENDING" || state=="SENT",null,fresh,
             data?.optJSONObject("power")?.optString("output").orEmpty())
@@ -84,9 +85,9 @@ fun notifyLeak(context: Context,event:JSONObject){
     val dry=listOf("S1","S2").all { data?.optJSONObject("sensors")?.optJSONObject(it)?.optString("state")=="DRY" }
     val onReady=dry && onLock.isBlank() && (snapshot?.optBoolean("can_on",true)==true)
     Text(block ?: "누르면 즉시 실제 전원이 전환됩니다 · 비모터 시험 부하 전용")
-    if(user=="operator" && !videoReady) Text("시험 영상 보기를 눌러 실제 영상을 확인하세요.")
-    if(user=="operator" && onLock.isNotBlank()) Text("ON 잠금 · "+onLock)
-    if(user=="operator" && !dry && onLock.isBlank()) Text("ON 잠금 · S1과 S2 모두 DRY여야 합니다.")
+    if(controller && !videoReady) Text("시험 영상 보기를 눌러 실제 영상을 확인하세요.")
+    if(controller && onLock.isNotBlank()) Text("ON 잠금 · "+onLock)
+    if(controller && !dry && onLock.isBlank()) Text("ON 잠금 · S1과 S2 모두 DRY여야 합니다.")
 
     Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
         for(action in listOf("OFF","ON")){
@@ -94,7 +95,7 @@ fun notifyLeak(context: Context,event:JSONObject){
                 if(sending || !ready || (action=="ON" && !onReady)) return@Button
                 val desired=action
                 val body=JSONObject().put("desired",desired).put("session_id",session)
-                    .put("confirmed",true).put("reason","Android operator direct "+desired).toString()
+                    .put("confirmed",true).put("reason","Android "+user+" direct "+desired).toString()
                 sending=true;feedback="전송 중"
                 scope.launch {
                     try {

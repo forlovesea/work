@@ -147,7 +147,7 @@ class LocalTLS:
                 sessions.guests=None
                 return None
             if sessions.guests is None:sessions.guests=Guests()
-            return '|'.join(('CLM8',self.ip,sessions.guests.code,self.der,''))
+            return '|'.join(('CLM9',self.ip,sessions.guests.code,self.der,'shared'))
         return asyncio.run_coroutine_threadsafe(change(),self.loop).result(timeout=3)
 
     def pairing(self,user,account):

@@ -31,7 +31,7 @@ private suspend fun api(http:OkHttpClient,base:String, path:String, key:String,l
         builder.header("X-Chamber-Login",android.util.Base64.encodeToString(
             "$login:$password".toByteArray(Charsets.UTF_8),android.util.Base64.NO_WRAP))
     }
-    if(path!="events") builder.post(ByteArray(0).toRequestBody())
+    if(path!="events" && path!="state") builder.post(ByteArray(0).toRequestBody())
     http.newCall(builder.build()).execute().use {
         if(it.code==401) throw Denied()
         check(it.isSuccessful)
@@ -68,6 +68,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     var base by remember { mutableStateOf(saved?.first ?: "") }
     var login by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
+    var lastState by remember { mutableLongStateOf(0L) }
     val scan=androidx.activity.compose.rememberLauncherForActivityResult(com.journeyapps.barcodescanner.ScanContract()){ result->
         result.contents?.let { text->
             runCatching { parsePair(text) }.onSuccess { pair->
@@ -76,16 +77,15 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 host=pair.host
                 code=pair.code
                 refresh=""
-                access=""
+                access="";lastState=0L;state=null;video=false
                 login=pair.login
                 password=""
-                status=if(login.isEmpty()) "공용 조회 연결 중" else "ID 확인 후 암호를 입력하세요."
+                status=if(login.isEmpty()) "공용 제어 연결 중" else "ID 확인 후 암호를 입력하세요."
                 active=login.isEmpty()
             }.onFailure { status="등록 QR과 노트북·휴대전화 시간을 확인하세요" }
         }
     }
     val scope=rememberCoroutineScope()
-    var lastState by remember { mutableLongStateOf(0L) }
     var age by remember { mutableLongStateOf(0L) }
     LaunchedEffect(lastState) {
         while(isActive) {
@@ -101,10 +101,11 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 status="연결 중"
                 if(android.os.SystemClock.elapsedRealtime()>=expiry) {
                     val grant=if(refresh.isEmpty()) api(http,base,"enroll",code,login,password) else api(http,base,"refresh",refresh)
+                    if(access.isEmpty() && grant.optString("user")=="guest") video=true
                     code="";password="";login=""
                     access=grant.getString("access_token")
                     refresh=grant.getString("refresh_token")
-                    vault.save(base,refresh,cert)
+                    runCatching { vault.save(base,refresh,cert) }.onFailure { vault.clear() }
                     expiry=android.os.SystemClock.elapsedRealtime()+grant.getLong("expires_in")*1000
                 }
                 val messages=Channel<String>(128)
@@ -116,8 +117,13 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                     override fun onClosing(ws:WebSocket,code:Int,reason:String) { messages.close() }
                 })
                 try {
-                    val rows=api(http,base,"events",access).getJSONArray("items")
-                    history=(0 until rows.length()).map { alarm(rows.getJSONObject(it)) }
+                    launch {
+                        try {
+                            val token=access
+                            val rows=api(http,base,"events",token).getJSONArray("items")
+                            if(token==access) history=(history+(0 until rows.length()).map { alarm(rows.getJSONObject(it)) }).distinct().take(100)
+                        } catch(e:CancellationException){throw e} catch(_:Exception){}
+                    }
                     while(isActive && android.os.SystemClock.elapsedRealtime()<expiry) {
                         val msg=withTimeoutOrNull(22000){ messages.receiveCatching().getOrNull() } ?: break
                         val obj=JSONObject(msg)
@@ -133,19 +139,41 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 } finally { socket.cancel(); messages.cancel() }
             } catch(e:CancellationException){ throw e }
             catch(e:Denied){ vault.clear(); active=false; password=""; refresh=""; access=""
-                if(login.isEmpty()){code="";status="등록 만료 또는 공용 조회 종료 · 새 QR을 스캔하세요."}
+                if(login.isEmpty()){code="";status="등록 만료 또는 공용 접속 종료 · 새 QR을 스캔하세요."}
                 else status="암호 또는 QR을 확인하세요. 5회 실패 또는 10분 경과 시 QR을 재발급하세요.";  state=null; history=emptyList(); break }
             catch(e:Exception){
                 if(login.isNotEmpty()){
                     active=false;password="";status="등록 연결 실패 · 네트워크와 QR을 확인하세요.";break
                 }
             }
-            state=null
-            status="연결 중단 · 재시도 중"
+            if(age>=3000) status="실시간 상태 연결 재시도 중"
             delay(2000)
         }
     }
-    val online=state?.optBoolean("online")==true
+    LaunchedEffect(access,http){
+        if(access.isEmpty())return@LaunchedEffect
+        while(isActive){
+            val before=lastState
+            if(before==0L || android.os.SystemClock.elapsedRealtime()-before>=3000){
+                try {
+                    val snapshot=api(http,base,"state",access)
+                    if(before==lastState){
+                        state=snapshot
+                        lastState=android.os.SystemClock.elapsedRealtime()
+                        age=0L
+                        status="HTTPS 상태 수신 · 실시간 연결 확인 중"
+                    }
+                } catch(e:CancellationException){throw e}
+                catch(e:Denied){
+                    vault.clear();active=false;state=null;access="";refresh="";video=false;history=emptyList()
+                    status="접속 종료 · 새 QR을 스캔하세요."
+                    break
+                } catch(_:Exception){status="상태 수신 실패 · 노트북 송출과 Wi-Fi를 확인하세요."}
+            }
+            delay(1500)
+        }
+    }
+    val online=state?.optBoolean("online")==true && age<10000
     LaunchedEffect(video,access,online) {
         frame=null
         if(!video || !online) return@LaunchedEffect
@@ -167,7 +195,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
-        Text("챔버 누수 감시   v0.0.12",style=MaterialTheme.typography.headlineSmall)
+        Text("챔버 누수 감시   v0.0.13",style=MaterialTheme.typography.headlineSmall)
         Text(status)
         if(!notifications) OutlinedButton(onClick={permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}){Text("WSS 누수 알림 허용")}
         Text("알림은 앱의 WSS 연결 유지 중에만 동작합니다.")
@@ -176,7 +204,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 scan.launch(com.journeyapps.barcodescanner.ScanOptions().setDesiredBarcodeFormats("QR_CODE")
                     .setOrientationLocked(false).setBeepEnabled(false).setPrompt("노트북의 기기 등록 QR을 스캔하세요"))
             }){Text("노트북 TLS 등록 QR 스캔")}
-            Text("신뢰하는 노트북의 QR만 스캔하세요. 공용 QR은 암호 없이 조회 전용으로 연결됩니다.")
+            Text("신뢰하는 노트북의 QR만 스캔하세요. 공용 QR은 암호 없이 조회와 전원 제어가 가능합니다.")
             if(login.isNotEmpty()){
                 Text("등록 ID   $login")
                 OutlinedTextField(password,{ password=it.take(128) },label={Text("Windows에 등록한 앱 암호")},
@@ -202,7 +230,6 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
             val d=state?.optJSONObject("data")
             Text(if(online) "CHAMBER 01  /  "+d?.optString("mode") else "OFFLINE · 상태 미확인")
             if(online && d!=null) OutlinedButton(onClick={video=!video}){Text(if(video)"영상 닫기" else "시험 영상 보기")}
-            Bench(http,base,access,if(online) d else null,video && frame!=null,age<5000)
             if(online && d!=null) {
                 for(id in listOf("S1","S2")){
                     val value=d.getJSONObject("sensors").getJSONObject(id).getString("state")
@@ -215,9 +242,10 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 if(!p.isNull("meter_observed_at")) Text("마지막 유효 조회 "+p.optString("meter_observed_at"))
                 if(d.optString("mode")=="simulator") Text("센서 모의 시험 · 펌프 운전 판단 금지")
 
-                if(video) frame?.let { Image(it.asImageBitmap(),"시험 영상",Modifier.fillMaxWidth()) } ?: Text("영상 대기")
+                if(video) frame?.let { Image(it.asImageBitmap(),"시험 영상",Modifier.fillMaxWidth()) } ?: Text("영상 대기 · 카메라 "+d.optJSONObject("camera")?.optString("state"))
 
             }
+            Bench(http,base,access,if(online) d else null,video && frame!=null,age<5000)
             Button(onClick={
                 vault.clear()
                 val old=access

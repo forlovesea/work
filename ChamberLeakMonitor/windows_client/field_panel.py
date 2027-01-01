@@ -199,6 +199,7 @@ class Panel:
             key=remote['command_id'] if remote else str(uuid.uuid4())
             if not self.events.reserve(key,target):return
             with self.events.db:self.events.log(f'{key} {reason.strip()[:120]}')
+            self.guest_pending=bool(remote and remote['actor']=='guest')
             self.pending=key
             self.remote=self.station if remote else None
             self.plug.permit.set()
@@ -210,7 +211,9 @@ class Panel:
     def receive(self,st,cmd):
         try:
             if (self.station is st and st.bench and st.connected and self.allow.get()
-                and cmd['actor']=='operator' and cmd['session_id']==st.sid
+                and (cmd['actor']=='operator' or (cmd['actor']=='guest' and cmd.get('generation')
+                     and cmd['generation']==getattr(st,'shared_generation',None)))
+                and cmd['session_id']==st.sid
                 and cmd['desired'] in ('ON','OFF') and str(uuid.UUID(cmd['command_id']))==cmd['command_id']
                 and isinstance(cmd['reason'],str) and len(cmd['reason'])<=100
                 and 0<datetime.fromisoformat(cmd['expires_at'].replace('Z','+00:00')).timestamp()-time.time()<=11):
@@ -241,6 +244,7 @@ class Panel:
                 self.remote.result=dict(command_id=key,state=result)
                 self.remote=None
             self.pending=None
+            self.guest_pending=False
             if result!='SUCCEEDED':self.test.set(False)
             self.disarm()
             self.result.configure(text=result)

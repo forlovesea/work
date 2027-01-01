@@ -39,29 +39,33 @@ class PairUI:
     def toggle_public(self):
         if self.open_mode.get():
             self.open_mode.set(False)
-            value=simpledialog.askstring('공용 조회 허용','같은 네트워크에서 공용 QR로 영상·상태·알람을 조회할 수 있습니다.\n설정 암호를 입력하세요.',show='*',parent=self.roles)
+            value=simpledialog.askstring('공용 접속 허용','같은 네트워크에서 공용 QR로 영상·상태·알람 조회 및 실제 P110M 전원 제어가 가능합니다.\n설정 암호를 입력하세요.',show='*',parent=self.roles)
             if value is None:return
             if not valid_unlock(value):
                 return messagebox.showerror('인증 실패','설정 암호가 일치하지 않습니다.')
             self.open_mode.set(True)
             if self.local:self.show_public()
-            else:self.info.configure(text='공용 조회 허용 · 시작하면 공용 QR이 표시됩니다.')
+            else:self.info.configure(text='공용 접속 허용 · 시작하면 공용 QR이 표시됩니다.')
         else:
             self.hide()
             if self.local:
+                self.field.station.shared_generation=None
+                if getattr(self.field,'guest_pending',False):self.field.disarm()
                 try:self.local.shared(False)
                 except (RuntimeError,TimeoutError):
                     self.stop()
-                    return messagebox.showerror('공용 조회','공용 접속 해제를 확인할 수 없어 TLS 연결을 종료했습니다.')
-            self.info.configure(text='공용 조회 종료 · ID와 암호 필요')
+                    return messagebox.showerror('공용 접속','공용 접속 해제를 확인할 수 없어 TLS 연결을 종료했습니다.')
+            self.info.configure(text='공용 접속 종료 · ID와 암호 필요')
 
     def show_public(self):
         if not self.open_mode.get():
             return messagebox.showinfo('공용 QR','앱 사용자 제한 없음에 체크하고 설정 암호를 입력하세요.')
         if not self.local:return messagebox.showinfo('공용 QR','먼저 시작을 누르세요.')
         self.hide()
-        self.display(self.local.shared(True))
-        self.info.configure(text='공용 조회 전용 · 여러 휴대전화에서 스캔 가능 · 체크 해제 시 모두 종료')
+        payload=self.local.shared(True)
+        self.field.station.shared_generation=self.local.backend.state.mobile.guests.generation
+        self.display(payload)
+        self.info.configure(text='공용 접속 및 전원 제어 · QR 공유 주의 · 체크 해제 시 모두 종료')
 
     def sync(self):
         accounts=self.settings.data['accounts']

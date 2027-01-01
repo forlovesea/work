@@ -146,7 +146,7 @@ class Feed:
                         h,w=image.shape[:2]
                         if w>960:
                             image=cv.resize(image,(960,round(h*960/w)))
-                        ok,jpg=cv.imencode('.jpg',image,[cv.IMWRITE_JPEG_QUALITY,72])
+                        ok,jpg=encode_frame(image)
                         if ok:
                             self.frame=(now,jpg.tobytes(),image)
                             self.note=f'C320WS 연결됨 · 입력 {w}×{h} · 최대 10 fps'
@@ -178,7 +178,7 @@ class Feed:
                     h,w = image.shape[:2]
                     if w>960:
                         image=cv.resize(image,(960,round(h*960/w)))
-                    ok, jpg = cv.imencode('.jpg',image,[cv.IMWRITE_JPEG_QUALITY,72])
+                    ok, jpg = encode_frame(image)
                     if ok:
                         self.frame=(time.monotonic(),jpg.tobytes(),image)
                         self.note='송출 중 · 최대 10 fps'
@@ -245,6 +245,13 @@ class LAN(ThreadingHTTPServer):
         return private(client_address[0])
 
 
+def encode_frame(image):
+    for quality in (72,55,38):
+        ok,jpg=cv.imencode('.jpg',image,[cv.IMWRITE_JPEG_QUALITY,quality])
+        if ok and jpg.size<=262144:return ok,jpg
+    return cv.imencode('.jpg',cv.resize(image,(480,270)),[cv.IMWRITE_JPEG_QUALITY,60])
+
+
 def qr(url):
     matrix=cv.QRCodeEncoder_create().encode(url)
     return cv.resize(np.pad(matrix,4,constant_values=255),None,fx=6,fy=6,interpolation=cv.INTER_NEAREST)
@@ -260,7 +267,7 @@ def main(test=False):
     icon=str(Path(__file__).with_name('drop.ico'))
     root.iconbitmap(default=icon)
     root.iconbitmap(icon)
-    root.title('Chamber Leak Monitor · 현장 시험 v0.0.12')
+    root.title('Chamber Leak Monitor · 현장 시험 v0.0.13')
     root.option_add('*Font','{Malgun Gothic} 11')
     book=ttk.Notebook(root)
     book.pack(fill='both',expand=True)

@@ -31,11 +31,12 @@ class Bench:
             sid=relay.state['session_id'] if relay.state else None
             return dict(user=user,enabled=self.enabled and relay.online(),samples=list(self.history),
                         blocks=self.blocks,session_id=sid,can_on=self.safe(sid,'ON'),can_off=self.safe(sid,'OFF'),
-                        last=list(self.orders.values())[-1] if self.orders and user=='operator' else None)
+                        last=list(self.orders.values())[-1] if self.orders and user in ('operator','guest') else None)
 
         @app.post('/mobile/v1/bench',status_code=202)
         async def order(body:Request,authorization:str=Header(''),idempotency_key:str=Header(min_length=16,max_length=64)):
-            if app.state.mobile.identify(authorization)!='operator':
+            actor=app.state.mobile.identify(authorization)
+            if actor not in ('operator','guest'):
                 raise HTTPException(403)
             self.expire()
             if not body.reason.strip() or any(ord(c)<32 for c in body.reason):
@@ -50,7 +51,7 @@ class Bench:
             if self.pending or not self.safe(body.session_id,body.desired):
                 raise HTTPException(409)
             data=dict(command_id=uid(),session_id=body.session_id,desired=body.desired,
-                      reason=body.reason,expires_at=utc(10),state='PENDING',actor='operator')
+                      reason=body.reason,expires_at=utc(10),state='PENDING',actor=actor)
             self.orders[idempotency_key]=data
             self.pending=data
             self.auth=authorization
@@ -104,7 +105,10 @@ class Bench:
             self.finish('REJECTED')
             return None
         c['state']='SENT'
-        return c.copy()
+        command=c.copy()
+        if c['actor']=='guest':
+            command['generation']=self.app.state.mobile.guests.generation
+        return command
 
     def disconnect(self):
         self.enabled=False

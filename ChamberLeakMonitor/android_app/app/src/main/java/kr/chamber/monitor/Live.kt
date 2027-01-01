@@ -23,6 +23,19 @@ import java.util.concurrent.TimeUnit
 internal val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
     .pingInterval(12,TimeUnit.SECONDS).callTimeout(12,TimeUnit.SECONDS).build()
 private class Denied : Exception()
+internal class HttpFailure(val status:Int):java.io.IOException()
+internal fun explain(t:Throwable):String=when(t){
+    is HttpFailure -> when(t.status){
+        429 -> "HTTP 429 · 공용 등록 한도 초과, Windows에서 공용 모드를 껐다 켜세요."
+        else -> "HTTP "+t.status
+    }
+    is javax.net.ssl.SSLException -> "TLS 인증 실패 · Windows의 현재 QR과 양쪽 시각 확인"
+    is java.net.SocketTimeoutException -> "응답 시간 초과 · 같은 Wi-Fi와 Windows 방화벽 확인"
+    is java.net.ConnectException -> "접속 실패 · Windows 송출과 TCP 11443 확인"
+    is java.net.NoRouteToHostException -> "네트워크 경로 없음 · Wi-Fi와 노트북 IPv4 확인"
+    is SecurityException -> "네트워크 권한 확인"
+    else -> t.javaClass.simpleName
+}
 internal fun request(url:String, key:String) = Request.Builder().url(url)
     .header("Authorization","Bearer $key")
 private suspend fun api(http:OkHttpClient,base:String, path:String, key:String,login:String="",password:String="") = withContext(Dispatchers.IO) {
@@ -34,7 +47,7 @@ private suspend fun api(http:OkHttpClient,base:String, path:String, key:String,l
     if(path!="events" && path!="state") builder.post(ByteArray(0).toRequestBody())
     http.newCall(builder.build()).execute().use {
         if(it.code==401) throw Denied()
-        check(it.isSuccessful)
+        if(!it.isSuccessful) throw HttpFailure(it.code)
         JSONObject(it.body!!.string())
     }
 }
@@ -86,6 +99,8 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
         }
     }
     val scope=rememberCoroutineScope()
+    var connectionIssue by remember { mutableStateOf("") }
+    var retry by remember { mutableIntStateOf(0) }
     var age by remember { mutableLongStateOf(0L) }
     LaunchedEffect(lastState) {
         while(isActive) {
@@ -93,14 +108,17 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
             delay(500)
         }
     }
-    LaunchedEffect(active,http) {
+    LaunchedEffect(active,http,retry) {
         if(!active) return@LaunchedEffect
+        connectionIssue=""
+        var failures=0
         var expiry=0L
         while(isActive) {
             try {
-                status="연결 중"
+                if(access.isEmpty())status=if(refresh.isEmpty()) "HTTPS 등록 중 · $host" else "세션 갱신 중 · $host"
                 if(android.os.SystemClock.elapsedRealtime()>=expiry) {
                     val grant=if(refresh.isEmpty()) api(http,base,"enroll",code,login,password) else api(http,base,"refresh",refresh)
+                    status="인증 성공 · 실시간 상태 대기"
                     if(access.isEmpty() && grant.optString("user")=="guest") video=true
                     code="";password="";login=""
                     access=grant.getString("access_token")
@@ -113,8 +131,8 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                     override fun onMessage(ws:WebSocket,text:String) {
                         if(!messages.trySend(text).isSuccess) messages.close()
                     }
-                    override fun onFailure(ws:WebSocket,t:Throwable,response:Response?) { messages.close() }
-                    override fun onClosing(ws:WebSocket,code:Int,reason:String) { messages.close() }
+                    override fun onFailure(ws:WebSocket,t:Throwable,response:Response?) { messages.close(response?.let { HttpFailure(it.code) } ?: t) }
+                    override fun onClosing(ws:WebSocket,code:Int,reason:String) { messages.close(HttpFailure(code)) }
                 })
                 try {
                     launch {
@@ -125,10 +143,10 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                         } catch(e:CancellationException){throw e} catch(_:Exception){}
                     }
                     while(isActive && android.os.SystemClock.elapsedRealtime()<expiry) {
-                        val msg=withTimeoutOrNull(22000){ messages.receiveCatching().getOrNull() } ?: break
+                        val msg=withTimeoutOrNull(22000){ messages.receive() } ?: throw java.net.SocketTimeoutException()
                         val obj=JSONObject(msg)
                         when(obj.optString("type")){
-                            "state" -> { state=obj; lastState=android.os.SystemClock.elapsedRealtime(); age=0L; status="WSS 연결됨" }
+                            "state" -> { state=obj; lastState=android.os.SystemClock.elapsedRealtime(); age=0L; status=if(obj.optBoolean("online")) "WSS 연결됨" else "휴대전화 연결됨 · Windows 장치 송출 대기"; failures=0;connectionIssue="" }
                             "incident" -> {
                                 val event=obj.getJSONObject("data")
                                 history=(listOf(alarm(event))+history).distinct().take(100)
@@ -142,12 +160,21 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 if(login.isEmpty()){code="";status="등록 만료 또는 공용 접속 종료 · 새 QR을 스캔하세요."}
                 else status="암호 또는 QR을 확인하세요. 5회 실패 또는 10분 경과 시 QR을 재발급하세요.";  state=null; history=emptyList(); break }
             catch(e:Exception){
-                if(login.isNotEmpty()){
-                    active=false;password="";status="등록 연결 실패 · 네트워크와 QR을 확인하세요.";break
+                if(access.isEmpty() || android.os.SystemClock.elapsedRealtime()>=expiry){
+                    val stage=if(refresh.isEmpty()) "HTTPS 등록" else "세션 갱신"
+                    status="$stage 실패 · $host · "+explain(e)
+                    active=false;password="";access="";video=false;state=null;history=emptyList()
+                    if(login.isEmpty()){code="";refresh="";vault.clear()}
+                    break
                 }
+                failures++
+                connectionIssue="WSS · "+explain(e)
+                if(failures>=3){
+                    connectionIssue+=" · 자동 재시도 중지"
+                    break
+                }
+                delay(2000L*failures)
             }
-            if(age>=3000) status="실시간 상태 연결 재시도 중"
-            delay(2000)
         }
     }
     LaunchedEffect(access,http){
@@ -168,7 +195,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                     vault.clear();active=false;state=null;access="";refresh="";video=false;history=emptyList()
                     status="접속 종료 · 새 QR을 스캔하세요."
                     break
-                } catch(_:Exception){status="상태 수신 실패 · 노트북 송출과 Wi-Fi를 확인하세요."}
+                } catch(e:Exception){status="HTTPS 상태 조회 실패 · $host · "+explain(e)}
             }
             delay(1500)
         }
@@ -195,8 +222,12 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
-        Text("챔버 누수 감시   v0.0.13",style=MaterialTheme.typography.headlineSmall)
+        Text("챔버 누수 감시   v0.0.14",style=MaterialTheme.typography.headlineSmall)
         Text(status)
+        if(active && connectionIssue.isNotEmpty()){
+            Text(connectionIssue)
+            OutlinedButton(onClick={retry++}){Text("실시간 연결 다시 시도")}
+        }
         if(!notifications) OutlinedButton(onClick={permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}){Text("WSS 누수 알림 허용")}
         Text("알림은 앱의 WSS 연결 유지 중에만 동작합니다.")
         if(!active){
@@ -226,6 +257,8 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
             }){Text("등록 및 연결")}
             Text("시험용 · 등록 후 자동 재접속합니다. 로그아웃하면 새 코드가 필요합니다.")
             }
+        } else if(access.isEmpty()){
+            OutlinedButton(onClick={active=false;password="";code="";login="";refresh="";vault.clear();status="등록 취소됨"}){Text("취소 및 QR 다시 스캔")}
         } else {
             val d=state?.optJSONObject("data")
             Text(if(online) "CHAMBER 01  /  "+d?.optString("mode") else "OFFLINE · 상태 미확인")

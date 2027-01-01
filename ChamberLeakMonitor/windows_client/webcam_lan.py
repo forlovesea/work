@@ -267,7 +267,7 @@ def main(test=False):
     icon=str(Path(__file__).with_name('drop.ico'))
     root.iconbitmap(default=icon)
     root.iconbitmap(icon)
-    root.title('Chamber Leak Monitor · 현장 시험 v0.0.13')
+    root.title('Chamber Leak Monitor · 현장 시험 v0.0.14')
     root.option_add('*Font','{Malgun Gothic} 11')
     book=ttk.Notebook(root)
     book.pack(fill='both',expand=True)
@@ -401,7 +401,9 @@ def main(test=False):
                 preview.configure(image=preview.image)
             else:
                 preview.configure(image='')
-            status.configure(text=feed.note if frame or not feed.frame else '신호 없음 · 중지 후 다시 시작하세요')
+            note=feed.note if frame or not feed.frame else '신호 없음 · 중지 후 다시 시작하세요'
+            diagnostic=f'{pair.local.ip}:11443 · {pair.local.mobile_status}' if pair.local else 'TLS 중지'
+            status.configure(text=note+'\n'+diagnostic)
         field.refresh(feed)
         root.after(150,refresh)
 

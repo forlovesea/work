@@ -50,6 +50,8 @@ class LocalTLS:
         if not any(addr in ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','127.0.0.0/8')):
             raise ValueError('private network required')
         self.pending={}
+        self.mobile_status='휴대전화 HTTPS 요청 대기'
+        self.registrations=0
         self.ip=ip
         self.temp=tempfile.TemporaryDirectory(prefix='chamber-lan-')
         folder=Path(self.temp.name)
@@ -66,6 +68,15 @@ class LocalTLS:
             async def restricted(scope,receive,send):
                 if scope['type']!='lifespan':
                     path=scope['path']
+                    if path in ('/mobile/v1/enroll','/mobile/v1/refresh') and scope['type']=='http':
+                        original_send=send
+                        async def track(message):
+                            if message['type']=='http.response.start':
+                                self.registrations+=1
+                                op='등록' if path.endswith('enroll') else '세션 갱신'
+                                self.mobile_status=f"휴대전화 {op} HTTP {message['status']} · 누적 {self.registrations}회"
+                            await original_send(message)
+                        send=track
                     if path=='/mobile/v1/enroll' and scope['type']=='http':
                         if not await self.authenticate(scope['headers']):
                             await send({'type':'http.response.start','status':401,'headers':[]})

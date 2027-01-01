@@ -1,6 +1,6 @@
 package kr.chamber.monitor
 
-import android.util.Base64
+import java.util.Base64
 import okhttp3.OkHttpClient
 import java.security.KeyStore
 import java.security.cert.CertificateFactory
@@ -28,7 +28,7 @@ internal fun parsePair(text:String):Pairing {
 internal fun privateClient(cert:String):OkHttpClient {
     if(cert.isEmpty()) return http
     val x=CertificateFactory.getInstance("X.509").generateCertificate(
-        Base64.decode(cert,Base64.NO_WRAP).inputStream()) as X509Certificate
+        Base64.getDecoder().decode(cert).inputStream()) as X509Certificate
     x.checkValidity()
     val ks=KeyStore.getInstance(KeyStore.getDefaultType()).apply {
         load(null,null)
@@ -38,5 +38,5 @@ internal fun privateClient(cert:String):OkHttpClient {
         .trustManagers.filterIsInstance<X509TrustManager>().single()
     val tls=SSLContext.getInstance("TLS").apply { init(null,arrayOf(tm),null) }
     return http.newBuilder().sslSocketFactory(tls.socketFactory,tm)
-        .followRedirects(false).followSslRedirects(false).proxy(java.net.Proxy.NO_PROXY).connectionPool(okhttp3.ConnectionPool()).build()
+        .followRedirects(false).followSslRedirects(false).retryOnConnectionFailure(false).connectTimeout(5,java.util.concurrent.TimeUnit.SECONDS).proxy(java.net.Proxy.NO_PROXY).connectionPool(okhttp3.ConnectionPool()).build()
 }

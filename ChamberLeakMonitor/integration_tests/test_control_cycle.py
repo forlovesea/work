@@ -27,8 +27,8 @@ def test_panel_cycle(monkeypatch):
                        status='test',stop=threading.Event())
     ui.station=st
     feed=SimpleNamespace(current=lambda:(0,b'frame'))
-    monkeypatch.setattr(messagebox,'askyesno',lambda *a,**kw: True)
-    monkeypatch.setattr(simpledialog,'askstring',lambda *a:'speaker')
+    monkeypatch.setattr(messagebox,'askyesno',lambda *a,**kw: (_ for _ in ()).throw(AssertionError('unexpected approval')))
+    monkeypatch.setattr(simpledialog,'askstring',lambda *a: (_ for _ in ()).throw(AssertionError('unexpected prompt')))
     class Device(Mock):
         model='P110M'
         is_on=True
@@ -57,8 +57,34 @@ def test_panel_cycle(monkeypatch):
             ui.refresh(feed)
             assert result=='SUCCEEDED' and plug.snapshot()['output']==desired
             assert ui.test.get() and st.bench and ui.on.instate(['!disabled'])
+        import uuid
+        from datetime import datetime, timezone, timedelta
+        st.sid=str(uuid.uuid4())
+        def packet(desired):
+            return dict(actor='operator',desired=desired,session_id=st.sid,
+                        reason='Android operator direct '+desired,command_id=str(uuid.uuid4()),
+                        expires_at=(datetime.now(timezone.utc)+timedelta(seconds=8)).isoformat())
+        for desired in ('OFF','ON'):
+            cmd=packet(desired)
+            ui.receive(st,dict(cmd,actor='viewer2'))
+            ui.receive(st,dict(cmd,session_id='stale'))
+            ui.allow.set(False)
+            ui.receive(st,cmd)
+            ui.allow.set(True)
+            assert plug.commands.empty()
+            ui.receive(st,cmd)
+            key,target,expiry=plug.commands.get_nowait()
+            assert target==desired and key==cmd['command_id']
+            result=asyncio.run(bench_once(dev,target,plug.permit.is_set,plug.record))
+            plug.results.put((key,result))
+            ui.refresh(feed)
+            assert st.result==dict(command_id=key,state='SUCCEEDED')
+            ui.receive(st,cmd)
+            assert plug.commands.empty()
         ui.events.request(0,'WET',time.monotonic()-1)
         ui.refresh(feed)
+        ui.receive(st,packet('ON'))
+        assert plug.commands.empty()
         assert st.blockers['on'] and ui.on.instate(['disabled'])
         ui.events.request(0,'DRY',time.monotonic()-4)
         ui.refresh(feed)

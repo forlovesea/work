@@ -153,7 +153,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
-        Text("챔버 누수 감시   v0.0.9",style=MaterialTheme.typography.headlineSmall)
+        Text("챔버 누수 감시   v0.0.10",style=MaterialTheme.typography.headlineSmall)
         Text(status)
         if(!notifications) OutlinedButton(onClick={permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}){Text("WSS 누수 알림 허용")}
         Text("알림은 앱의 WSS 연결 유지 중에만 동작합니다.")

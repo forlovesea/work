@@ -55,9 +55,9 @@ class Panel:
         r=row()
         self.armed_until=0
         self.test=tk.BooleanVar(value=False)
-        ttk.Checkbutton(r,text='비모터 시험 부하 확인 (10분)',variable=self.test,command=self.arm).pack(side='left')
+        ttk.Checkbutton(r,text='비모터 시험 부하 확인 (연결 중)',variable=self.test,command=self.arm).pack(side='left')
         self.allow=tk.BooleanVar(value=False)
-        ttk.Checkbutton(r,text='원격 요청 수신',variable=self.allow).pack(side='left')
+        ttk.Checkbutton(r,text='원격 직접 제어 허용',variable=self.allow).pack(side='left')
         self.on=button(r,'시험 ON',lambda:self.command('ON'))
         self.off=button(r,'시험 OFF',lambda:self.command('OFF'))
         self.result=ttk.Label(r,text='읽기 전용')
@@ -143,7 +143,7 @@ class Panel:
 
     def arm(self):
         self.disarm()
-        self.armed_until=time.monotonic()+600 if self.test.get() else 0
+        self.armed_until=float('inf') if self.test.get() else 0
 
     def action(self,close):
         idx=self.list.curselection()
@@ -191,11 +191,8 @@ class Panel:
         if self.busy or not self.ready(target):return
         self.busy=True
         try:
-            reason=remote['reason'] if remote else simpledialog.askstring('시험 사유','전구 등 비모터 시험 부하만 허용 · 사유 입력')
-            if not reason or not reason.strip():return
-            origin=('원격 operator 요청 · '+reason+chr(10)) if remote else ''
-            if not messagebox.askyesno('실제 P110M 전환',origin+f'{self.ip.get()} 실제 출력 {target}\n펌프가 분리된 상태를 직접 확인했습니까?',default='no'):return
-            if not self.ready(target):return
+            reason=remote['reason'] if remote else 'Windows direct '+target
+            if not reason.strip():return
             expires=time.monotonic()+10
             if remote:
                 if not self.station or not self.station.connected or not self.allow.get() or self.station.sid!=remote['session_id']:return
@@ -277,10 +274,10 @@ class Panel:
         elif s!=['DRY','DRY']:on.append('DRY 복구 3초 대기')
         if rows:on.append(f'경보 {len(rows)}건 선택 → 확인 → 복구 건 종료')
         remote=common.copy()
-        if not self.allow.get():remote.append('원격 요청 수신 체크')
+        if not self.allow.get():remote.append('원격 직접 제어 허용 체크')
         if not frame:remote.append('첫 탭에서 영상 연결')
         if not self.station or not self.station.connected:remote.append('TLS 연결 대기')
-        local=' · '.join(common) or f'시험 부하 확인 유효 {max(0,int(self.armed_until-now))}초'
+        local=' · '.join(common) or '버튼을 누르면 실제 전원 즉시 전환'
         self.gates.configure(text=local+'  /  ON '+(' · '.join(on) or '센서 조건 충족')+'\n원격  '+(' · '.join(remote) or '요청 수신 가능'))
         if feed:
             feed.telemetry=(now,json.dumps(dict(sensors=s,power=p,alarms=labels[:20],count=len(rows),samples=[x[1] for x in self.samples[-90:]])).encode())

@@ -35,8 +35,6 @@ fun notifyLeak(context: Context,event:JSONObject){
     val session=data?.optString("session_id").orEmpty()
     var error by remember(key,session){mutableStateOf("제어 권한 조회 중") }
     var info by remember(key,session){ mutableStateOf<JSONObject?>(null) }
-    var reason by remember(session){mutableStateOf("")}
-    var target by remember(session){mutableStateOf("")}
     var feedback by remember(session){mutableStateOf("")}
     var sending by remember(session){mutableStateOf(false)}
     val scope=rememberCoroutineScope()
@@ -85,29 +83,19 @@ fun notifyLeak(context: Context,event:JSONObject){
     val ready=block==null
     val dry=listOf("S1","S2").all { data?.optJSONObject("sensors")?.optJSONObject(it)?.optString("state")=="DRY" }
     val onReady=dry && onLock.isBlank() && (snapshot?.optBoolean("can_on",true)==true)
-    Text(block ?: "버튼을 눌러 사유 입력 후 요청 · Windows에서 10초 안에 승인")
+    Text(block ?: "누르면 즉시 실제 전원이 전환됩니다 · 비모터 시험 부하 전용")
     if(user=="operator" && !videoReady) Text("시험 영상 보기를 눌러 실제 영상을 확인하세요.")
     if(user=="operator" && onLock.isNotBlank()) Text("ON 잠금 · "+onLock)
     if(user=="operator" && !dry && onLock.isBlank()) Text("ON 잠금 · S1과 S2 모두 DRY여야 합니다.")
 
     Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
         for(action in listOf("OFF","ON")){
-            Button(enabled=ready && (action=="OFF" || onReady),onClick={reason="";target=action}){Text("시험 $action 요청")}
-        }
-    }
-    if(feedback.isNotEmpty()) Text(feedback)
-    if(target!="" && ready){
-        AlertDialog(onDismissRequest={target=""},title={Text("실제 P110M $target 요청")},
-            text={Column{
-                Text("펌프가 분리된 시험 부하만 허용합니다. Windows에서 10초 안에 승인해야 합니다.")
-                OutlinedTextField(reason,{reason=it.take(100)},singleLine=true,label={Text("전환 사유 (필수)")})
-            }},
-            dismissButton={TextButton(onClick={target=""}){Text("취소")}},
-            confirmButton={TextButton(enabled=ready && reason.isNotBlank() && (target=="OFF" || onReady),onClick={
-                val desired=target
+            Button(enabled=ready && (action=="OFF" || onReady),onClick={
+                if(sending || !ready || (action=="ON" && !onReady)) return@Button
+                val desired=action
                 val body=JSONObject().put("desired",desired).put("session_id",session)
-                    .put("confirmed",true).put("reason",reason.trim()).toString()
-                target="";sending=true;feedback="전송 중"
+                    .put("confirmed",true).put("reason","Android operator direct "+desired).toString()
+                sending=true;feedback="전송 중"
                 scope.launch {
                     try {
                         feedback=withContext(Dispatchers.IO){
@@ -120,10 +108,11 @@ fun notifyLeak(context: Context,event:JSONObject){
                     }catch(e:Exception){feedback="결과 미확인 · 현장에서 출력을 확인하세요"}
                     finally{sending=false}
                 }
-            }){Text("요청 확인")}})
+            }){Text("시험 $action")}
+        }
     }
+    if(feedback.isNotEmpty()) Text(feedback)
     HorizontalDivider()
-    if(!ready && target.isNotEmpty()) LaunchedEffect(target){target=""}
     PowerHistory(snapshot)
 }
 

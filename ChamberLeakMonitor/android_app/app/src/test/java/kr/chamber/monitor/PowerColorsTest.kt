@@ -5,6 +5,11 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class PowerColorsTest {
+    @Test fun onlyOffNeedsSecondStep(){
+        assertTrue(needsOffCheck("OFF",false))
+        assertFalse(needsOffCheck("OFF",true))
+        assertFalse(needsOffCheck("ON",false))
+    }
     @Test fun powerPalette(){
         for((state,color) in mapOf("ON" to 0xFFBCEACB,"OFF" to 0xFFFFC7C7,"UNKNOWN" to 0xFFE5E7EB)){
             assertEquals(color.toInt(),powerColors(state).fill.toArgb())

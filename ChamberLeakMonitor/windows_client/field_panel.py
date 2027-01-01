@@ -69,7 +69,7 @@ class Panel:
         self.armed_until=0
         self.test=tk.BooleanVar(value=False)
         ttk.Checkbutton(r,text='비모터 시험 부하 확인 (연결 중)',variable=self.test,command=self.arm).pack(side='left')
-        self.allow=tk.BooleanVar(value=False)
+        self.allow=tk.BooleanVar(value=True)
         ttk.Checkbutton(r,text='원격 직접 제어 허용',variable=self.allow).pack(side='left')
         r=row()
         self.reason=entry(r,'제어 사유',width=26)
@@ -112,7 +112,7 @@ class Panel:
         graph=ttk.Frame(book,padding=14)
         book.add(graph,text=' 전력 이력 ')
         ttk.Label(graph,text='최근 300개 측정 · 약 10분 · 단위 W · 누락 구간은 선을 잇지 않음').pack()
-        self.plot=tk.Canvas(graph,width=720,height=210,bg='#112336')
+        self.plot=tk.Canvas(graph,width=720,height=210,bg='#D9EFF2')
         self.plot.pack()
         self.records=tk.Listbox(graph,height=10)
         self.records.pack(fill='x')
@@ -124,16 +124,16 @@ class Panel:
         self.plot.delete('all')
         self.records.delete(0,'end')
         peak=max([1]+[v for _,v,_,_ in self.samples if v is not None])
-        self.plot.create_text(4,8,anchor='nw',text=f'{peak:.1f} W',fill='white')
+        self.plot.create_text(4,8,anchor='nw',text=f'{peak:.1f} W',fill='#153F50')
         prev=None
         for i,(ts,v,q,out) in enumerate(self.samples):
             self.records.insert(0,f"{ts}     {out}     {v if v is not None else '--'} W    {q}")
             point=(55+i*655/max(1,len(self.samples)-1),190-170*v/peak) if v is not None else None
             if point:
                 x,y=point
-                self.plot.create_oval(x-1,y-1,x+1,y+1,fill='#58efd2',outline='')
+                self.plot.create_oval(x-1,y-1,x+1,y+1,fill='#16788A',outline='')
                 if prev and (datetime.fromisoformat(ts[:-1])-datetime.fromisoformat(self.samples[i-1][0][:-1])).total_seconds()<5:
-                    self.plot.create_line(*prev,*point,fill='#58efd2',width=2)
+                    self.plot.create_line(*prev,*point,fill='#16788A',width=2)
             prev=point
 
     def urgent(self):
@@ -197,7 +197,6 @@ class Panel:
 
     def link(self):
         if self.station:
-            self.allow.set(False)
             self.station.stop.set()
             self.station=None
             self.ws.configure(text='WSS 연결')
@@ -236,7 +235,6 @@ class Panel:
     def toggle(self):
         if self.pending or self.busy:return
         self.test.set(False)
-        self.allow.set(False)
         if self.plug:
             self.disarm()
             self.plug.stop.set()
@@ -267,6 +265,13 @@ class Panel:
             if not 1<=len(reason)<=100 or not reason.isprintable():
                 self.result.configure(text='사유 1~100자 필요')
                 return
+            if not remote and target=='OFF':
+                if not messagebox.askyesno('전원 OFF 확인',
+                    f'P110M에 연결된 장치의 전원을 끄시겠습니까?\n\n사유  {reason}',
+                    default='no',icon='warning',parent=self.off.winfo_toplevel()):
+                    self.result.configure(text='OFF 취소됨')
+                    return
+                if not self.ready(target):return
             expires=time.monotonic()+10
             if remote:
                 if not self.station or not self.station.connected or not self.allow.get() or self.station.sid!=remote['session_id']:return

@@ -222,8 +222,10 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
-        Text("챔버 누수 감시   v0.0.16",style=MaterialTheme.typography.headlineSmall)
-        Text(status)
+        OceanPanel(MaterialTheme.colorScheme.primaryContainer){
+            Text("챔버 누수 감시   v0.0.17",style=MaterialTheme.typography.headlineSmall)
+            Text(status)
+        }
         if(active && connectionIssue.isNotEmpty()){
             Text(connectionIssue)
             OutlinedButton(onClick={retry++}){Text("실시간 연결 다시 시도")}
@@ -261,12 +263,13 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
             OutlinedButton(onClick={active=false;password="";code="";login="";refresh="";vault.clear();status="등록 취소됨"}){Text("취소 및 QR 다시 스캔")}
         } else {
             val d=state?.optJSONObject("data")
+            OceanPanel{
             Text(if(online) "CHAMBER 01  /  "+d?.optString("mode") else "OFFLINE · 상태 미확인")
             if(online && d!=null) OutlinedButton(onClick={video=!video}){Text(if(video)"영상 닫기" else "시험 영상 보기")}
             if(online && d!=null) {
                 for(id in listOf("S1","S2")){
                     val value=d.getJSONObject("sensors").getJSONObject(id).getString("state")
-                    Text("$id     $value",color=if(value=="WET")Color.Red else MaterialTheme.colorScheme.onSurface,
+                    Text("$id     $value",color=if(value=="WET")MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
                         style=MaterialTheme.typography.headlineMedium)
                 }
                 val p=d.getJSONObject("power")
@@ -278,7 +281,8 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 if(video) frame?.let { Image(it.asImageBitmap(),"시험 영상",Modifier.fillMaxWidth()) } ?: Text("영상 대기 · 카메라 "+d.optJSONObject("camera")?.optString("state"))
 
             }
-            Bench(http,base,access,if(online) d else null,video && frame!=null,age<5000)
+            }
+            OceanPanel{Bench(http,base,access,if(online) d else null,video && frame!=null,age<5000)}
             Button(onClick={
                 vault.clear()
                 val old=access
@@ -287,8 +291,11 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 status="연결 종료"
                 if(old.isNotEmpty()) scope.launch { runCatching { api(http,url,"logout",old) } }
             }){Text("연결 종료 및 로그아웃")}
-            Text("최근 알람",style=MaterialTheme.typography.titleLarge)
-            history.forEach { Text(it) }
+            OceanPanel{
+                Text("최근 알람",style=MaterialTheme.typography.titleLarge)
+                if(history.isEmpty())Text("최근 알람 없음")
+                history.forEach { Text(it) }
+            }
         }
     }
 }

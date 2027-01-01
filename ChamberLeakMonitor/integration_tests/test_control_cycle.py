@@ -14,6 +14,8 @@ from windows_client.probe import Mock
 def test_panel_cycle(monkeypatch):
     root=tk.Tk()
     root.withdraw()
+    from windows_client.ocean import apply_ocean
+    apply_ocean(root)
     ui=Panel(ttk.Notebook(root),lambda _:True,':memory:')
     plug=Plug.__new__(Plug)
     plug.sample=('ON',7.2,'VALID',time.monotonic(),None,7.2)
@@ -27,7 +29,12 @@ def test_panel_cycle(monkeypatch):
                        status='test',stop=threading.Event())
     ui.station=st
     feed=SimpleNamespace(current=lambda:(0,b'frame'))
-    monkeypatch.setattr(messagebox,'askyesno',lambda *a,**kw: (_ for _ in ()).throw(AssertionError('unexpected approval')))
+    confirmations=[]
+    def confirm(*args,**kwargs):
+        assert kwargs['default']=='no'
+        confirmations.append(args)
+        return len(confirmations)>1
+    monkeypatch.setattr(messagebox,'askyesno',confirm)
     monkeypatch.setattr(simpledialog,'askstring',lambda *a: (_ for _ in ()).throw(AssertionError('unexpected prompt')))
     class Device(Mock):
         model='P110M'
@@ -40,13 +47,17 @@ def test_panel_cycle(monkeypatch):
     try:
         ui.test.set(True)
         ui.arm()
-        ui.allow.set(True)
+        assert ui.allow.get()
         ui.refresh(feed)
         assert ui.off.cget('state')=='normal' and ui.on.cget('state')=='normal'
         assert ui.on.cget('bg')=='#BCEACB' and ui.off.cget('bg')=='#FFC7C7'
         assert not st.blockers['on']
         ui.off.invoke()
         assert plug.commands.empty()
+        ui.urgent()
+        ui.off.invoke()
+        assert len(confirmations)==1 and plug.commands.empty() and not ui.pending
+        assert not ui.events.db.execute('select count(*) from bench').fetchone()[0]
         for i in (0,1):
             ui.events.request(i,'DRY',time.monotonic()-4)
         ui.refresh(feed)
@@ -119,6 +130,7 @@ def test_panel_cycle(monkeypatch):
         ui.action(True)
         ui.refresh(feed)
         assert ui.on.cget('state')=='normal'
+        assert len(confirmations)==3
         ui.armed_until=0
         ui.refresh(feed)
         assert not st.bench and not ui.test.get()

@@ -95,9 +95,14 @@ fun notifyLeak(context: Context,event:JSONObject){
             Button(colors=powerButtonColors(action),enabled=ready && !sending,onClick={desired=action;reason=""}){Text("시험 $action")}
         }
     }
-    if(desired.isNotEmpty()){
-        AlertDialog(onDismissRequest={desired=""},title={Text("P110M 실제 전원 $desired")},
-            text={Column{
+    var reviewing by remember(desired){mutableStateOf(false)}
+    if(desired.isNotEmpty())key(reviewing){
+        AlertDialog(onDismissRequest={desired=""},title={Text(if(reviewing)"전원을 끄시겠습니까?" else "P110M 실제 전원 $desired")},
+            text={if(reviewing) Column{
+                Text("P110M에 연결된 장치의 전원이 즉시 차단됩니다.")
+                Text("사유  "+reason.trim())
+                if(!ready)Text(block.orEmpty())
+            } else Column{
                 if(user=="guest") OutlinedTextField(author,{author=it.take(32)},label={Text("사용자 이름")},singleLine=true)
                 OutlinedTextField(reason,{reason=it.take(100)},label={Text("제어 사유 (필수)")},singleLine=true)
                 TextButton(onClick={reason="긴급 조치"}){Text("긴급 조치 · 사유는 추후 수정")}
@@ -106,6 +111,7 @@ fun notifyLeak(context: Context,event:JSONObject){
             dismissButton={TextButton(onClick={desired=""}){Text("취소")}},
             confirmButton={Button(colors=powerButtonColors(desired),enabled=ready && !sending && reason.isNotBlank() && (user!="guest" || author.isNotBlank()),onClick={
                 if(sending || !ready || desired.isEmpty())return@Button
+                if(needsOffCheck(desired,reviewing)){reviewing=true;return@Button}
                 val body=JSONObject().put("desired",desired).put("session_id",session)
                     .put("confirmed",true).put("reason",reason.trim()).put("author",author.trim()).put("manual",true).toString()
                 desired="";reason=""
@@ -122,7 +128,7 @@ fun notifyLeak(context: Context,event:JSONObject){
                     }catch(e:Exception){feedback="결과 미확인 · 현장에서 출력을 확인하세요"}
                     finally{sending=false}
                 }
-            }){Text("$desired 실행")}})
+            }){Text(if(reviewing)"전원 끄기" else if(desired=="OFF")"다음" else "ON 실행")}})
     }
     if(feedback.isNotEmpty()) Text(feedback)
     HorizontalDivider()
@@ -136,13 +142,13 @@ fun notifyLeak(context: Context,event:JSONObject){
     val peak=maxOf(1.0,points.filterNotNull().maxOrNull()?:1.0)
     Text("전력 이력 · 최근 ${points.size}건 · 최대 눈금 ${"%.1f".format(peak)} W")
     Canvas(Modifier.fillMaxWidth().height(105.dp)){
-        drawRect(Color(0xff102337))
+        drawRect(Color(0xffD9EFF2))
         var prev:Offset?=null
         points.forEachIndexed { i,v->
             val p=v?.let { Offset(size.width*i/maxOf(1,points.size-1),size.height-5f-((size.height-10)*it/peak).toFloat()) }
             if(p!=null) {
-                prev?.let { drawLine(Color(0xff67e6ca),it,p,3f) }
-                drawCircle(Color(0xff67e6ca),2f,p)
+                prev?.let { drawLine(Color(0xff16788A),it,p,3f) }
+                drawCircle(Color(0xff16788A),2f,p)
             }
             prev=p
         }

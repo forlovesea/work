@@ -20,7 +20,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
-        setContent { MaterialTheme { if (packageName.endsWith(".mock")) Dashboard() else LiveDashboard() } }
+        setContent { OceanTheme { if (packageName.endsWith(".mock")) Dashboard() else LiveDashboard() } }
     }
 }
 
@@ -76,13 +76,15 @@ class MainActivity : ComponentActivity() {
         }
         Text("모의 이력\n$history")
     }
+    var reviewing by remember(requested){mutableStateOf(false)}
     if(requested!="") AlertDialog(onDismissRequest={requested=""},title={Text("모의 출력 $requested")},
-        text={OutlinedTextField(value=reason,onValueChange={reason=it},label={Text("제어 사유")})},
+        text={if(reviewing) Text("모의 전원을 끄시겠습니까?") else OutlinedTextField(value=reason,onValueChange={reason=it},label={Text("제어 사유")})},
         confirmButton={Button(colors=powerButtonColors(requested),enabled=reason.isNotBlank() && (requested=="OFF" || dry),onClick={
+            if(needsOffCheck(requested,reviewing)){reviewing=true;return@Button}
             output=requested
             history="모의 $output · $reason\n"+history.take(1000)
             requested=""
             reason=""
-        }) {Text("확인")}},
+        }) {Text(if(reviewing)"전원 끄기" else "확인")}},
         dismissButton={TextButton(onClick={requested=""}) {Text("취소")}})
 }

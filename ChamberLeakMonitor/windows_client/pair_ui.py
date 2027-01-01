@@ -79,7 +79,7 @@ class PairUI:
     def manage(self,book):
         page=ttk.Frame(book,padding=20)
         book.add(page,text=' 앱 사용자 관리 ')
-        ttk.Label(page,text='휴대전화별 ID 등록 및 변경',font=('Malgun Gothic',15,'bold')).pack(anchor='w')
+        ttk.Label(page,text='휴대전화별 ID 등록 및 변경',style='Heading.TLabel').pack(anchor='w')
         ttk.Label(page,text='제어 1명 · 조회 4명   /   저장 또는 삭제하면 해당 ID의 기존 연결이 해제됩니다.').pack(anchor='w',pady=10)
         slot=ttk.Combobox(page,state='readonly',width=38)
         slot.pack(anchor='w')
@@ -118,7 +118,7 @@ class PairUI:
             messagebox.showinfo('앱 사용자','삭제 완료' if delete else '저장 완료 · 첫 탭에서 시작 후 이 ID의 QR을 발급하세요.')
         bar=ttk.Frame(page)
         bar.pack(anchor='w',pady=16)
-        ttk.Button(bar,text='등록 / 변경 저장',command=change).pack(side='left')
+        ttk.Button(bar,text='등록 / 변경 저장',style='Sea.TButton',command=change).pack(side='left')
         ttk.Button(bar,text='사용자 삭제',command=lambda:change(True)).pack(side='left',padx=8)
         ttk.Button(bar,text='이 ID로 QR 발급',command=lambda:(self.role.set(USERS[slot.current()]),self.sync(),book.select(0),self.register())).pack(side='left')
 
@@ -166,7 +166,6 @@ class PairUI:
         self.sync()
         if not self.local:return
         self.hide()
-        self.field.allow.set(False)
         self.field.test.set(False)
         self.field.disarm()
         self.field.station.stop.set()

@@ -18,6 +18,7 @@ def utc():
 
 class Incidents:
     def __init__(self,path):
+        self.path=path
         self.db=sqlite3.connect(path)
         self.db.executescript("""
           pragma journal_mode=WAL;
@@ -28,6 +29,8 @@ class Incidents:
           create table if not exists bench(id text primary key,desired text,result text);
           update bench set result='UNKNOWN' where result='PENDING';
         """)
+        from .journal import initialize
+        initialize(self.db)
         self.state=['UNKNOWN','UNKNOWN']
         self.inputs=self.state.copy()
         self.since=[0,0]
@@ -79,10 +82,15 @@ class Incidents:
             if self.db.execute('update leaks set closed=? where id=? and ack is not null and recovered is not null and closed is null',(utc(),key)).rowcount:
                 self.log(f'SIM #{key} CLOSED')
 
-    def reserve(self,key,target):
+    def reserve(self,key,target,actor=None,owner=None,reason=None):
         with self.db:
             ok=self.db.execute("insert or ignore into bench values(?,?,'PENDING')",(key,target)).rowcount
-            if ok:self.log(f'BENCH {key} {target} PENDING')
+            if ok:
+                if actor:
+                    from .journal import append
+                    context='S1 '+self.state[0]+' / S2 '+self.state[1]+' / 경보 '+(','.join('#'+str(r[0]) for r in self.open()) or '없음')
+                    append(self.db,key,actor,owner,reason,context)
+                self.log(f'BENCH {key} {target} PENDING')
         return bool(ok)
 
     def finish(self,key,result):

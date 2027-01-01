@@ -45,7 +45,7 @@ def certificate(folder,ip):
 
 
 class LocalTLS:
-    def __init__(self,ip,port=11443):
+    def __init__(self,ip,port=11443,journal_path=None):
         addr=ipaddress.IPv4Address(ip)
         if not any(addr in ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','127.0.0.0/8')):
             raise ValueError('private network required')
@@ -64,6 +64,13 @@ class LocalTLS:
             self.socket.bind((ip,port))
             self.port=self.socket.getsockname()[1]
             backend=self.backend=laboratory(self.phones,self.token)
+            from .journal import mount
+            self.names={}
+            if journal_path is None:
+                from .field import Incidents
+                journal_path=folder/'log.sqlite'
+                Incidents(journal_path).db.close()
+            mount(backend,journal_path,self.names)
 
             async def restricted(scope,receive,send):
                 if scope['type']!='lifespan':
@@ -83,7 +90,7 @@ class LocalTLS:
                             return await send({'type':'http.response.body','body':b'{}'})
                     station=path=='/station/v1/ws/state' and scope['client'][0]==ip
                     if not station and path not in {
-                        '/mobile/v1/'+suffix for suffix in ('enroll','refresh','logout','state','events','bench','ws/state','ws/video')}:
+                        '/mobile/v1/'+suffix for suffix in ('enroll','refresh','logout','state','events','bench','journal','ws/state','ws/video')}:
                         if scope['type']=='websocket':
                             return await send({'type':'websocket.close','code':1008})
                         await send({'type':'http.response.start','status':404,'headers':[]})
@@ -146,6 +153,7 @@ class LocalTLS:
             code=issue(self.phones,user,revoke)
             self.pending={k:v for k,v in self.pending.items() if v['slot']!=user}
             if not revoke:
+                self.names[user]=account["name"]
                 self.pending[('Bearer '+code).encode()]=dict(slot=user,account=account,
                     expires=time.monotonic()+600,tries=5,busy=False)
             return code

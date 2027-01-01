@@ -9,6 +9,7 @@ from tkinter import ttk,messagebox,simpledialog
 
 from .field import Incidents,Plug
 from .station import Station
+from .journal import amend,desktop,records
 
 EMPTY=dict(output='UNKNOWN',watts=None,meter_quality='UNKNOWN',meter_observed_at=None,last_watts=None,quality='UNKNOWN')
 
@@ -58,6 +59,9 @@ class Panel:
         ttk.Checkbutton(r,text='비모터 시험 부하 확인 (연결 중)',variable=self.test,command=self.arm).pack(side='left')
         self.allow=tk.BooleanVar(value=False)
         ttk.Checkbutton(r,text='원격 직접 제어 허용',variable=self.allow).pack(side='left')
+        r=row()
+        self.reason=entry(r,'제어 사유',width=26)
+        button(r,'긴급 조치',self.urgent)
         self.on=button(r,'시험 ON',lambda:self.command('ON'))
         self.off=button(r,'시험 OFF',lambda:self.command('OFF'))
         self.result=ttk.Label(r,text='읽기 전용')
@@ -78,7 +82,8 @@ class Panel:
         r=row()
         button(r,'선택 경보 확인',lambda:self.action(False))
         button(r,'복구 건 종료',lambda:self.action(True))
-        button(r,'이력 보기',self.history)
+        button(r,'제어 로그',self.journal)
+        button(r,'전체 이력',self.history)
         ttk.Label(r,text='누수 발생 0.3초 · 정상 복귀 3초 · 자동 전원 전환 없음').pack(side='left')
         r=row()
         self.host=entry(r,'시험 WSS 주소:포트',width=22)
@@ -111,6 +116,57 @@ class Panel:
                     self.plot.create_line(*prev,*point,fill='#58efd2',width=2)
             prev=point
 
+    def urgent(self):
+        self.reason.delete(0,'end')
+        self.reason.insert(0,'긴급 조치')
+
+    def journal(self):
+        from tkinter.scrolledtext import ScrolledText
+        win=tk.Toplevel()
+        win.title('제어 로그 · 현지 시각 · 최신순')
+        box=tk.Listbox(win,width=98,height=14,exportselection=False)
+        box.pack(fill='both',expand=True)
+        detail=ScrolledText(win,height=7,width=80,wrap='word')
+        detail.pack(fill='x')
+        rows=[]
+        offset=0
+        def selected(event=None):
+            detail.configure(state='normal')
+            detail.delete('1.0','end')
+            if box.curselection():
+                item=rows[box.curselection()[0]]
+                detail.insert('end',f"명령 ID {item['id']}   /   {item['context']}\n")
+                for ts,actor,event,reason in self.events.db.execute(
+                    'select ts,actor,event,reason from control_log where id=? order by revision',(item['id'],)):
+                    detail.insert('end',f'{stamp(ts)}   {actor}   {event}   {reason}\n')
+            detail.configure(state='disabled')
+        def stamp(ts):
+            return datetime.fromisoformat(ts.replace('Z','+00:00')).astimezone().strftime('%Y-%m-%d %H:%M:%S')
+        def load(pos):
+            nonlocal offset
+            page=records(self.events.db,pos,limit=100)
+            if not page and pos:return
+            offset=pos
+            rows[:]=page
+            box.delete(0,'end')
+            for r in rows:
+                box.insert('end',f"{stamp(r['ts'])}   {r['event']}   {r['desired']}   {r['result']}   {r['actor']}   {r['reason']}")
+            if rows:box.selection_set(0)
+            selected()
+        def change():
+            if not box.curselection():return
+            r=rows[box.curselection()[0]]
+            if not r['editable']:return messagebox.showinfo('수정','해당 명령의 가장 최근 기록을 선택하세요.',parent=win)
+            value=simpledialog.askstring('사유 수정','새 사유 입력 · 원문 보존 · 전원 전환 없음',initialvalue=r['reason'],parent=win)
+            if value is None:return
+            try:amend(self.events.db,r['id'],r['revision'],value,desktop())
+            except ValueError as exc:return messagebox.showerror('수정 실패',str(exc),parent=win)
+            load(0)
+        box.bind('<<ListboxSelect>>',selected)
+        for label,fn in [('최신 기록',lambda:load(0)),('이전',lambda:load(max(0,offset-100))),('다음',lambda:load(offset+100)),('사유 수정',change)]:
+            ttk.Button(win,text=label,command=fn).pack(side='left')
+        load(0)
+
     def history(self):
         win=tk.Toplevel()
         win.title('시험 이력 · UTC')
@@ -137,8 +193,6 @@ class Panel:
 
     def sensor(self,i,value):
         self.events.request(i,value,time.monotonic())
-        if value!='DRY':
-            self.disarm()
 
     def arm(self):
         self.disarm()
@@ -183,22 +237,26 @@ class Panel:
     def ready(self,target):
         if not self.plug or not self.test.get() or time.monotonic()>=self.armed_until or self.pending or self.plug.snapshot()['output']=='UNKNOWN':
             return False
-        return target=='OFF' or (self.events.state==self.events.inputs==['DRY','DRY'] and not self.events.open())
+        return target in ('ON','OFF')
 
     def command(self,target,remote=None):
         if self.busy or not self.ready(target):return
         self.busy=True
         try:
-            reason=remote['reason'] if remote else 'Windows direct '+target
-            if not reason.strip():return
+            reason=(remote['reason'] if remote else self.reason.get()).strip()
+            if not 1<=len(reason)<=100 or not reason.isprintable():
+                self.result.configure(text='사유 1~100자 필요')
+                return
             expires=time.monotonic()+10
             if remote:
                 if not self.station or not self.station.connected or not self.allow.get() or self.station.sid!=remote['session_id']:return
                 expires=min(expires,time.monotonic()+datetime.fromisoformat(remote['expires_at'].replace('Z','+00:00')).timestamp()-time.time())
                 if expires<=time.monotonic():return
             key=remote['command_id'] if remote else str(uuid.uuid4())
-            if not self.events.reserve(key,target):return
-            with self.events.db:self.events.log(f'{key} {reason.strip()[:120]}')
+            actor=remote.get('username',remote['actor']) if remote else desktop()
+            owner=remote.get('owner',actor) if remote else actor
+            if not self.events.reserve(key,target,actor,owner,reason):return
+            if not remote:self.reason.delete(0,'end')
             self.guest_pending=bool(remote and remote['actor']=='guest')
             self.pending=key
             self.remote=self.station if remote else None
@@ -263,7 +321,7 @@ class Panel:
         self.power.configure(text=f"P110M   {p['output']}     {watts} W   /   {p['meter_quality']}   "+(self.plug.error if self.plug else ''))
         self.detail.configure(text=f"마지막 유효 측정   {p['last_watts'] if p['last_watts'] is not None else '--'} W   {p['meter_observed_at'] or ''}")
         s=self.events.state
-        self.banner.configure(text=f'모의 S1 {s[0]}    S2 {s[1]}    미종료 {len(rows)}건   /   ON은 양쪽 DRY 및 경보 종료 후 가능',
+        self.banner.configure(text=f'모의 S1 {s[0]}    S2 {s[1]}    미종료 {len(rows)}건   /   누수와 수동 전원 제어 독립',
                               foreground='#b3261e' if rows or 'WET' in s else '#164e63')
         frame=feed.current() if feed else None
         common=[]
@@ -271,21 +329,16 @@ class Panel:
         elif p['output']=='UNKNOWN':common.append('플러그 출력 확인 대기')
         if not self.test.get():common.append('비모터 시험 부하 확인 체크')
         if self.pending or self.busy:common.append('명령 처리 중')
-        on=[]
-        if self.events.inputs!=['DRY','DRY']:on.append('모의 입력을 확인하고 둘 다 DRY 선택')
-        elif s!=['DRY','DRY']:on.append('DRY 복구 3초 대기')
-        if rows:on.append(f'경보 {len(rows)}건 선택 → 확인 → 복구 건 종료')
         remote=common.copy()
         if not self.allow.get():remote.append('원격 직접 제어 허용 체크')
-        if not frame:remote.append('첫 탭에서 영상 연결')
         if not self.station or not self.station.connected:remote.append('TLS 연결 대기')
-        local=' · '.join(common) or '버튼을 누르면 실제 전원 즉시 전환'
-        self.gates.configure(text=local+'  /  ON '+(' · '.join(on) or '센서 조건 충족')+'\n원격  '+(' · '.join(remote) or '요청 수신 가능'))
+        local=' · '.join(common) or '사유 입력 후 ON/OFF · 실제 출력 전환'
+        self.gates.configure(text=local+'\n원격  '+(' · '.join(remote) or '요청 수신 가능'))
         if feed:
             feed.telemetry=(now,json.dumps(dict(sensors=s,power=p,alarms=labels[:20],count=len(rows),samples=[x[1] for x in self.samples[-90:]])).encode())
         if self.station:
             st=self.station
-            st.blockers={'common':' · '.join(remote),'on':' · '.join(on)}
+            st.blockers={'common':' · '.join(remote),'on':''}
             st.bench=not remote and self.ready('OFF')
             if not self.busy and not st.incoming.empty():
                 cmd=st.incoming.get_nowait()

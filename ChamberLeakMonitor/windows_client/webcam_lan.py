@@ -267,7 +267,7 @@ def main(test=False):
     icon=str(Path(__file__).with_name('drop.ico'))
     root.iconbitmap(default=icon)
     root.iconbitmap(icon)
-    root.title('Chamber Leak Monitor · 현장 시험 v0.0.14')
+    root.title('Chamber Leak Monitor · 현장 시험 v0.0.15')
     root.option_add('*Font','{Malgun Gothic} 11')
     book=ttk.Notebook(root)
     book.pack(fill='both',expand=True)

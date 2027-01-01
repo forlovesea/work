@@ -39,7 +39,7 @@ async def exercise(server):
         guest=auth(row['access_token'])
         for path in ('bench','state','events'):
             assert (await http.get(base+path,headers=guest)).status==200
-        body=dict(session_id='example',desired='ON',confirmed=True,reason='test')
+        body=dict(session_id='example',desired='ON',confirmed=True,reason='test',manual=True,author='tester')
         assert (await http.post(base+'bench',headers={**guest,'Idempotency-Key':'0123456789abcdef'},json=body)).status==409
         async with http.ws_connect(base+'ws/state',headers=guest) as ws, http.ws_connect(base+'ws/video',headers=guest) as video:
             await ws.receive_json()
@@ -85,7 +85,28 @@ async def exercise(server):
                     assert (await (await http.get(base+'bench',headers=guest)).json())['last']['state']=='SUCCEEDED'
                 assert not await push('ON',sensor='WET')
                 assert (await ws.receive_json(timeout=5))['type']=='incident'
-                assert (await http.post(base+'bench',headers={**guest,'Idempotency-Key':str(uuid.uuid4())},json=body)).status==409
+                async def submit(**changes):
+                    return (await http.post(base+'bench',headers={**guest,'Idempotency-Key':str(uuid.uuid4())},json={**body,**changes})).status
+                assert await submit(reason='  ')==422
+                assert await submit(author='')==422
+                assert await submit(manual=False)==422
+                assert await submit()==202
+                command=await push('OFF',sensor='WET')
+                assert command['desired']=='ON' and 'tester' in command['username']
+                from windows_client.field import Incidents
+                db=Incidents(server.phones.parent/'log.sqlite')
+                key=command['command_id']
+                db.reserve(key,'ON',command['username'],command['owner'],'test')
+                db.finish(key,'SUCCEEDED')
+                db.db.close()
+                async def logs():
+                    return (await (await http.get(base+'journal',headers=guest)).json())['items']
+                entry=(await logs())[0]
+                change=dict(id=key,revision=entry['revision'],reason='changed',author='tester')
+                assert (await http.post(base+'journal',headers=auth(phones[3]['access_token']),json=change)).status==409
+                assert (await http.post(base+'journal',headers=guest,json=change)).status==200
+                assert (await http.post(base+'journal',headers=guest,json=change)).status==409
+                assert [r['reason'] for r in await logs()]==['changed','test']
             server.shared(False)
             for stream in (ws,video):
                 async def closed():

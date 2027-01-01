@@ -154,7 +154,7 @@ class PairUI:
         self.code.configure(image=self.code.image)
 
     def start(self,ip):
-        self.local=LocalTLS(ip)
+        self.local=LocalTLS(ip,journal_path=self.field.events.path)
         self.field.station=Station(f'{ip}:11443',self.local.token,self.local.context)
         self.field.station.worker.start()
         self.field.ws.configure(state='disabled')

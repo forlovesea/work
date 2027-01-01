@@ -70,32 +70,45 @@ fun notifyLeak(context: Context,event:JSONObject){
     if(last!=null) Text("최근 시험 요청  "+last.optString("desired")+" · "+state)
     val gates=snapshot?.optJSONObject("blocks")
     val common=gates?.optString("common").orEmpty()
-    val onLock=gates?.optString("on").orEmpty()
+    val manual=snapshot?.optBoolean("manual")==true
+    var desired by remember(session){mutableStateOf("")}
+    var reason by remember(session){mutableStateOf("")}
+    var author by remember(base){mutableStateOf("")}
     val sameSession=snapshot?.optString("session_id",session)==session
     val block=when{
         session.isEmpty() -> "현장 장치 오프라인 · Windows TLS 시작 및 WSS 상태를 확인하세요."
         snapshot==null || user.isEmpty() -> error
         !sameSession -> "현장 세션 갱신 중"
+        controller && !manual -> "Windows v0.0.15 이상으로 업데이트하세요."
         controller && common.isNotBlank() -> "Windows 확인 · "+common
-        else -> controlBlock(user,snapshot.optBoolean("can_off",snapshot.optBoolean("enabled")),videoReady,
+        else -> controlBlock(user,snapshot.optBoolean("can_off",snapshot.optBoolean("enabled")),videoReady || manual,
             sending || state=="PENDING" || state=="SENT",null,fresh,
             data?.optJSONObject("power")?.optString("output").orEmpty())
     }
     val ready=block==null
-    val dry=listOf("S1","S2").all { data?.optJSONObject("sensors")?.optJSONObject(it)?.optString("state")=="DRY" }
-    val onReady=dry && onLock.isBlank() && (snapshot?.optBoolean("can_on",true)==true)
-    Text(block ?: "누르면 즉시 실제 전원이 전환됩니다 · 비모터 시험 부하 전용")
-    if(controller && !videoReady) Text("시험 영상 보기를 눌러 실제 영상을 확인하세요.")
-    if(controller && onLock.isNotBlank()) Text("ON 잠금 · "+onLock)
-    if(controller && !dry && onLock.isBlank()) Text("ON 잠금 · S1과 S2 모두 DRY여야 합니다.")
-
+    Text(block ?: "누수 경보와 별개로 실제 출력이 전환됩니다 · 비모터 시험 부하 전용")
+    if(controller && user=="guest"){
+        OutlinedTextField(author,{author=it.take(32)},label={Text("공용 사용자 이름 (필수)")},singleLine=true)
+    }
     Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
         for(action in listOf("OFF","ON")){
-            Button(enabled=ready && (action=="OFF" || onReady),onClick={
-                if(sending || !ready || (action=="ON" && !onReady)) return@Button
-                val desired=action
+            Button(enabled=ready && !sending,onClick={desired=action;reason=""}){Text("시험 $action")}
+        }
+    }
+    if(desired.isNotEmpty()){
+        AlertDialog(onDismissRequest={desired=""},title={Text("P110M 실제 전원 $desired")},
+            text={Column{
+                if(user=="guest") OutlinedTextField(author,{author=it.take(32)},label={Text("사용자 이름")},singleLine=true)
+                OutlinedTextField(reason,{reason=it.take(100)},label={Text("제어 사유 (필수)")},singleLine=true)
+                TextButton(onClick={reason="긴급 조치"}){Text("긴급 조치 · 사유는 추후 수정")}
+                if(!ready)Text(block.orEmpty())
+            }},
+            dismissButton={TextButton(onClick={desired=""}){Text("취소")}},
+            confirmButton={Button(enabled=ready && !sending && reason.isNotBlank() && (user!="guest" || author.isNotBlank()),onClick={
+                if(sending || !ready || desired.isEmpty())return@Button
                 val body=JSONObject().put("desired",desired).put("session_id",session)
-                    .put("confirmed",true).put("reason","Android "+user+" direct "+desired).toString()
+                    .put("confirmed",true).put("reason",reason.trim()).put("author",author.trim()).put("manual",true).toString()
+                desired="";reason=""
                 sending=true;feedback="전송 중"
                 scope.launch {
                     try {
@@ -109,11 +122,11 @@ fun notifyLeak(context: Context,event:JSONObject){
                     }catch(e:Exception){feedback="결과 미확인 · 현장에서 출력을 확인하세요"}
                     finally{sending=false}
                 }
-            }){Text("시험 $action")}
-        }
+            }){Text("$desired 실행")}})
     }
     if(feedback.isNotEmpty()) Text(feedback)
     HorizontalDivider()
+    if(controller && manual) ControlJournal(http,base,key,author,user)
     PowerHistory(snapshot)
 }
 

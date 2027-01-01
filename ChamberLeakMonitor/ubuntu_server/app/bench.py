@@ -12,6 +12,8 @@ class Request(BaseModel):
     reason: str = Field(min_length=1,max_length=100)
     confirmed: Literal[True]
     session_id: str
+    manual: bool=False
+    author: str=Field(default="",max_length=32)
 
 
 class Bench:
@@ -29,7 +31,7 @@ class Bench:
             user=app.state.mobile.identify(authorization)
             self.expire()
             sid=relay.state['session_id'] if relay.state else None
-            return dict(user=user,enabled=self.enabled and relay.online(),samples=list(self.history),
+            return dict(user=user,manual=hasattr(app.state,'manual'),enabled=self.enabled and relay.online(),samples=list(self.history),
                         blocks=self.blocks,session_id=sid,can_on=self.safe(sid,'ON'),can_off=self.safe(sid,'OFF'),
                         last=list(self.orders.values())[-1] if self.orders and user in ('operator','guest') else None)
 
@@ -41,8 +43,14 @@ class Bench:
             self.expire()
             if not body.reason.strip() or any(ord(c)<32 for c in body.reason):
                 raise HTTPException(422)
+            identity={}
+            if hasattr(app.state,'manual'):
+                if not body.manual:raise HTTPException(422)
+                name,owner=app.state.manual(authorization,body.author)
+                identity=dict(username=name,owner=owner)
             old=self.orders.get(idempotency_key)
             if old:
+                if old.get('owner')!=identity.get('owner'):raise HTTPException(409)
                 if (old['desired'],old['reason'],old['session_id'])!=(body.desired,body.reason,body.session_id):
                     raise HTTPException(409)
                 return old
@@ -51,7 +59,7 @@ class Bench:
             if self.pending or not self.safe(body.session_id,body.desired):
                 raise HTTPException(409)
             data=dict(command_id=uid(),session_id=body.session_id,desired=body.desired,
-                      reason=body.reason,expires_at=utc(10),state='PENDING',actor=actor)
+                      reason=body.reason,expires_at=utc(10),state='PENDING',actor=actor,**identity)
             self.orders[idempotency_key]=data
             self.pending=data
             self.auth=authorization
@@ -59,6 +67,10 @@ class Bench:
 
     def safe(self,sid,target):
         d=self.relay.state
+        if hasattr(self.app.state,'manual'):
+            return bool(not self.blocks.get('common') and self.enabled and self.relay.online()
+                        and d and d['session_id']==sid and time.time()-epoch(d['ts'])<6
+                        and d['power']['quality']=='VALID' and d['power']['output'] in ('ON','OFF'))
         return bool(not self.blocks.get('common') and (target!='ON' or not self.blocks.get('on'))
             and self.enabled and self.relay.online() and d and d['session_id']==sid
             and time.time()-epoch(d['ts'])<6 and d['power']['quality']=='VALID'

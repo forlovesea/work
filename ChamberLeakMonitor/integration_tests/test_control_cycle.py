@@ -42,13 +42,16 @@ def test_panel_cycle(monkeypatch):
         ui.arm()
         ui.allow.set(True)
         ui.refresh(feed)
-        assert ui.off.instate(['!disabled']) and ui.on.instate(['disabled'])
-        assert st.blockers['on']
+        assert ui.off.instate(['!disabled']) and ui.on.instate(['!disabled'])
+        assert not st.blockers['on']
+        ui.off.invoke()
+        assert plug.commands.empty()
         for i in (0,1):
             ui.events.request(i,'DRY',time.monotonic()-4)
         ui.refresh(feed)
         for button,desired in [(ui.off,'OFF'),(ui.on,'ON')]:
             assert button.instate(['!disabled']) and st.bench
+            ui.urgent()
             button.invoke()
             key,target,expiry=plug.commands.get_nowait()
             assert target==desired and expiry>time.monotonic()
@@ -87,15 +90,29 @@ def test_panel_cycle(monkeypatch):
             assert plug.commands.empty()
         ui.events.request(0,'WET',time.monotonic()-1)
         ui.refresh(feed)
-        ui.receive(st,packet('ON'))
+        assert not st.blockers['on'] and ui.on.instate(['!disabled'])
+        assert ui.events.open()
+        for target in ('OFF','ON'):
+            ui.urgent()
+            ui.command(target)
+            key,desired,_=plug.commands.get_nowait()
+            assert desired==target
+            result=asyncio.run(bench_once(dev,target,plug.permit.is_set,plug.record))
+            plug.results.put((key,result))
+            ui.refresh(feed)
+            assert ui.events.open() and result=='SUCCEEDED'
+        from windows_client.journal import records,amend,desktop
+        row=records(ui.events.db)[0]
+        assert 'WET' in row['context'] and row['reason']=='긴급 조치'
+        amend(ui.events.db,key,row['revision'],'설비 확인',desktop())
+        assert records(ui.events.db)[1]['reason']=='긴급 조치'
         assert plug.commands.empty()
-        assert st.blockers['on'] and ui.on.instate(['disabled'])
         ui.events.request(0,'DRY',time.monotonic()-4)
         ui.refresh(feed)
         ui.list.selection_set(0)
         ui.action(False)
         ui.refresh(feed)
-        assert ui.on.instate(['disabled']) and ui.list.curselection()==(0,)
+        assert ui.on.instate(['!disabled']) and ui.list.curselection()==(0,)
         ui.action(True)
         ui.refresh(feed)
         assert ui.on.instate(['!disabled'])

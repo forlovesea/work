@@ -222,7 +222,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
-        Text("챔버 누수 감시   v0.0.14",style=MaterialTheme.typography.headlineSmall)
+        Text("챔버 누수 감시   v0.0.15",style=MaterialTheme.typography.headlineSmall)
         Text(status)
         if(active && connectionIssue.isNotEmpty()){
             Text(connectionIssue)

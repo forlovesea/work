@@ -48,17 +48,19 @@ async def exercise(folder, address, context, direct=None):
             await asyncio.sleep(.05)
         check(server.started, 'Temporary Relay did not start')
 
-        def request(path, token, expected, method):
+        def request(path, token, expected, method, payload=None, key=None):
             conn = http.client.HTTPSConnection(address, port, timeout=5, context=context)
             try:
                 raw = socket.create_connection(('127.0.0.1',port),timeout=5)
                 conn.sock = context.wrap_socket(raw,server_hostname=address)
                 headers = {'Authorization':'Bearer '+token} if token else {}
-                conn.request(method,path,headers=headers)
+                if key:
+                    headers.update({'Idempotency-Key':key,'Content-Type':'application/json'})
+                conn.request(method,path,body=payload,headers=headers)
                 response = conn.getresponse()
                 check(response.status == expected, f'{method} {path}: HTTP {response.status}, expected {expected}')
                 body = response.read()
-                return json.loads(body) if expected == 200 else None
+                return json.loads(body) if expected in (200,202) else None
             finally:
                 conn.close()
 
@@ -163,6 +165,33 @@ async def exercise(folder, address, context, direct=None):
                 events=await api(PREFIX+'/events',s['access_token'])
                 check(len(events['items'])==1 and events['items'][0]['event_id']==event['event_id'],'History mismatch')
             print('Live state, incident and history 5/5 PASS')
+            async def cycle(seq,report=None):
+                status.update(state_seq=seq,ts=utc())
+                status['power']['meter_observed_at']=utc()
+                await source.send(json.dumps(dict(status=status,events=[],bench=True,result=report)))
+                ack=json.loads(await asyncio.wait_for(source.recv(),4))
+                if ack['video']:
+                    await source.send(jpeg)
+                return ack.get('command')
+            check(await cycle(6) is None,'Unexpected command')
+            route=PREFIX+'/bench'
+            key=uid()
+            payload=json.dumps(dict(desired='OFF',session_id=status['session_id'],
+                                    confirmed=True,reason='isolated mock test'))
+            async def submit(index,expected):
+                return await asyncio.to_thread(request,route,sessions[index]['access_token'],
+                                               expected,'POST',payload,key)
+            for i in range(1,5):
+                await submit(i,403)
+            order=await submit(0,202)
+            check((await submit(0,202))==order,'Repeated request mismatch')
+            cmd=await cycle(7)
+            check(cmd and cmd['command_id']==order['command_id'],'Command delivery failed')
+            check(await cycle(8) is None,'Repeated command')
+            check(await cycle(9,dict(command_id=cmd['command_id'],state='REJECTED')) is None,'Unexpected resend')
+            summary=await api(route,sessions[0]['access_token'])
+            check(summary['last']['state']=='REJECTED' and summary['samples'],'Test result missing')
+            print('Bench TLS: 4 viewers denied, operator delivered once, local rejection and history PASS')
             await asyncio.sleep(1)
             old=sessions[0]
             fresh=await api(PREFIX+'/refresh',old['refresh_token'],200,'POST')

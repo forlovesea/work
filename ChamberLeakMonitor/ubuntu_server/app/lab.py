@@ -1,8 +1,9 @@
-"""In-memory, simulation-only gateway. Never mounted by app.main:app."""
+"""In-memory bench gateway with local approval required. Never mounted by app.main:app."""
 import asyncio
 import json
 from fastapi import WebSocket, WebSocketDisconnect, HTTPException
 from .main import create
+from .bench import Bench
 from .setup import digest
 from .relay import Relay
 
@@ -10,6 +11,7 @@ from .relay import Relay
 def laboratory(phones, station_key):
     relay = Relay(':memory:')
     app = create((relay, {}, None), mobile_dir=phones)
+    bench = Bench(app,relay)
     viewers = set()
     publisher = None
 
@@ -37,7 +39,10 @@ def laboratory(phones, station_key):
                         return await ws.close(code=1008)
                     stored.append(event['event_id'])
                 video = bool(viewers) and data['camera']['state']=='ONLINE'
-                await ws.send_json(dict(seq=data['state_seq'],stored=stored,video=video))
+                response=dict(seq=data['state_seq'],stored=stored,video=video)
+                cmd=bench.update(msg)
+                if cmd:response['command']=cmd
+                await ws.send_json(response)
                 if video:
                     frame = await asyncio.wait_for(ws.receive_bytes(), 4)
                     if len(frame)>262144 or not frame.startswith(b'\xff\xd8') or not frame.endswith(b'\xff\xd9'):
@@ -51,6 +56,7 @@ def laboratory(phones, station_key):
         except (asyncio.TimeoutError, ValueError, KeyError, TypeError, AttributeError, OverflowError):
             await ws.close(code=1008)
         finally:
+            bench.disconnect()
             publisher = None
             relay.disconnected()
 

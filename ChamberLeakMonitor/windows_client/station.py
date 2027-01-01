@@ -1,4 +1,5 @@
-"""Single-port simulator. No real actuator or MQTT access."""
+"""Single-port test transport. Bench requests require local approval."""
+import queue
 import asyncio, json, re, time, uuid
 from threading import Event, Thread, Lock
 import aiohttp
@@ -19,6 +20,10 @@ class Station:
         self.prev=[None,None]
         self.sid=str(uuid.uuid4())
         self.seq=0
+        self.bench=False
+        self.incoming=queue.Queue(1)
+        self.result=None
+        self.connected=False
         self.worker=Thread(target=self.run,daemon=True)
 
     def offer(self,sensors,power,frame):
@@ -49,6 +54,7 @@ class Station:
                 try:
                     async with client.ws_connect(self.url,headers={'Authorization':'Bearer '+self.token},
                                                  heartbeat=12,max_msg_size=4096) as ws:
+                        self.connected=True
                         last=0
                         while not self.stop.is_set():
                             with self.lock:
@@ -58,14 +64,19 @@ class Station:
                                 await asyncio.sleep(.1)
                                 continue
                             state,frame=pair
-                            await ws.send_json(dict(status=state,events=events))
+                            report=self.result
+                            await ws.send_json(dict(status=state,events=events,bench=self.bench,result=report))
                             result=await ws.receive_json(timeout=6)
                             if result['seq']!=state['state_seq']:raise ValueError()
+                            if self.result is report:self.result=None
+                            if 'command' in result and self.bench and not self.incoming.full():
+                                self.incoming.put_nowait(result['command'])
                             last=result['seq']
                             with self.lock:
                                 for key in result['stored']:self.pending.pop(key,None)
                             if frame and result['video']:await ws.send_bytes(frame)
                             self.status=f'WSS 수신 확인 · {last}'
                 except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,KeyError,OSError):
+                    self.connected=False
                     self.status='연결 끊김 · 재시도 중'
                     await asyncio.sleep(3)

@@ -55,22 +55,27 @@ header{display:flex;justify-content:space-between;padding:18px;color:#67ebcd}
 img{width:100%;max-height:78vh;object-fit:contain}input,button{font:inherit;border:0;padding:12px;border-radius:8px;margin:5px}
 button{background:#67ebcd}small{display:block;padding:12px;color:#a9b9cb}
 </style><header><b>CHAMBER / FIELD</b><span id="status">연결 대기</span></header>
-<div id="data" style="white-space:pre-line;padding:10px;line-height:1.7"></div><form id="login"><input type="password" inputmode="numeric" maxlength="10" placeholder="노트북의 10자리 코드" required>
+<div id="data" style="white-space:pre-line;padding:10px;line-height:1.7"></div><canvas id="plot" width="650" height="100" style="width:95%" hidden></canvas><form id="login"><input type="password" inputmode="numeric" maxlength="10" placeholder="노트북의 10자리 코드" required>
 <button>보기</button></form><img id="cam" hidden alt="웹캠"><small>내부망 조회 전용 · 센서 모의 / 전력 실측 · 가로로 돌려 보세요</small>
 <script>
+const graph=document.querySelector('#plot');
 const panel=document.querySelector('#data');
 async function telemetry(){
  const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),2300);
  try{
-  if(!key || document.hidden){panel.textContent='';return}
+  if(!key || document.hidden){graph.hidden=true;panel.textContent='';return}
   const r=await fetch('/status',{headers:{Authorization:'Bearer '+key},cache:'no-store',signal:ctrl.signal});
   if(!r.ok)throw Error();
   const d=await r.json(),p=d.power;
+  const g=graph.getContext('2d'),a=d.samples,peak=Math.max(1,...a);
+  graph.hidden=!a.length;g.clearRect(0,0,650,100);g.fillStyle='#fff';g.fillText(peak.toFixed(1)+' W',5,12);
+  g.beginPath();g.strokeStyle='#67ebcd';g.lineWidth=2;
+  a.forEach((v,i)=>{if(v!=null)g[a[i-1]==null?'moveTo':'lineTo'](50+595*i/Math.max(a.length-1,1),95-85*v/peak)});g.stroke();
   panel.style.color=d.sensors.includes('WET')||d.count?'#ff938b':'#e7f3ff';
   panel.textContent=['모의 센서   S1 '+d.sensors[0]+'  ·  S2 '+d.sensors[1],
    'P110M  '+p.output+'   '+(p.watts??'--')+' W   '+p.meter_quality,
    '미종료 알람 '+d.count+'건',...d.alarms.slice(0,3)].join('\n');
- }catch(e){panel.textContent='상태 수신 끊김 · 확인 필요'}
+ }catch(e){graph.hidden=true;panel.textContent='상태 수신 끊김 · 확인 필요'}
  finally{clearTimeout(timer);setTimeout(telemetry,650)}
 }
 let key=location.hash.slice(1),url='',last=0;
@@ -250,7 +255,7 @@ def photo(image):
 
 def main(test=False):
     root=tk.Tk()
-    root.title('Chamber Leak Monitor · 현장 시험 v0.0.4')
+    root.title('Chamber Leak Monitor · 현장 시험 v0.0.5')
     root.option_add('*Font','{Malgun Gothic} 11')
     book=ttk.Notebook(root)
     book.pack(fill='both',expand=True)
@@ -366,7 +371,7 @@ def main(test=False):
     if test:
         root.withdraw()
         root.update_idletasks()
-        assert len(book.tabs())==2
+        assert len(book.tabs())==3
         field.shutdown()
         root.destroy()
         return

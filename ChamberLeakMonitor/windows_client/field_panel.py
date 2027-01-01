@@ -1,4 +1,5 @@
 import json
+from datetime import datetime
 import os
 import time
 import uuid
@@ -22,6 +23,9 @@ class Panel:
         self.private=private
         self.plug=self.station=self.pending=None
         self.last_offer=0
+        self.remote=None
+        self.last_sample=0
+        self.samples=self.events.recent()
         self.busy=False
         page=ttk.Frame(book,padding=12)
         book.add(page,text=' P110M · 누수 모의 시험 ')
@@ -74,8 +78,34 @@ class Panel:
         self.host=entry(r,'시험 WSS 주소:포트',width=22)
         self.token=entry(r,'station 토큰',True)
         self.ws=button(r,'WSS 연결',self.link)
+        self.allow=tk.BooleanVar(value=False)
+        ttk.Checkbutton(r,text='원격 요청 수신',variable=self.allow).pack(side='left')
+        graph=ttk.Frame(book,padding=14)
+        book.add(graph,text=' 전력 이력 ')
+        ttk.Label(graph,text='최근 300개 측정 · 약 10분 · 단위 W · 누락 구간은 선을 잇지 않음').pack()
+        self.plot=tk.Canvas(graph,width=720,height=210,bg='#112336')
+        self.plot.pack()
+        self.records=tk.Listbox(graph,height=10)
+        self.records.pack(fill='x')
+        self.draw()
         self.ws_status=ttk.Label(row(),text='선택 사항 · 격리 시험 Relay에만 연결')
         self.ws_status.pack(side='left')
+
+    def draw(self):
+        self.plot.delete('all')
+        self.records.delete(0,'end')
+        peak=max([1]+[v for _,v,_,_ in self.samples if v is not None])
+        self.plot.create_text(4,8,anchor='nw',text=f'{peak:.1f} W',fill='white')
+        prev=None
+        for i,(ts,v,q,out) in enumerate(self.samples):
+            self.records.insert(0,f"{ts}     {out}     {v if v is not None else '--'} W    {q}")
+            point=(55+i*655/max(1,len(self.samples)-1),190-170*v/peak) if v is not None else None
+            if point:
+                x,y=point
+                self.plot.create_oval(x-1,y-1,x+1,y+1,fill='#58efd2',outline='')
+                if prev and (datetime.fromisoformat(ts[:-1])-datetime.fromisoformat(self.samples[i-1][0][:-1])).total_seconds()<5:
+                    self.plot.create_line(*prev,*point,fill='#58efd2',width=2)
+            prev=point
 
     def history(self):
         win=tk.Toplevel()
@@ -87,6 +117,7 @@ class Panel:
 
     def link(self):
         if self.station:
+            self.allow.set(False)
             self.station.stop.set()
             self.station=None
             self.ws.configure(text='WSS 연결')
@@ -141,23 +172,43 @@ class Panel:
             return False
         return target=='OFF' or (self.events.state==self.events.inputs==['DRY','DRY'] and not self.events.open())
 
-    def command(self,target):
+    def command(self,target,remote=None):
         if self.busy or not self.ready(target):return
         self.busy=True
         try:
-            reason=simpledialog.askstring('시험 사유','전구 등 비모터 시험 부하만 허용 · 사유 입력')
+            reason=remote['reason'] if remote else simpledialog.askstring('시험 사유','전구 등 비모터 시험 부하만 허용 · 사유 입력')
             if not reason or not reason.strip():return
-            if not messagebox.askyesno('실제 P110M 전환',f'{self.ip.get()} 실제 출력 {target}\n펌프가 분리된 상태를 직접 확인했습니까?',default='no'):return
+            origin=('원격 operator 요청 · '+reason+chr(10)) if remote else ''
+            if not messagebox.askyesno('실제 P110M 전환',origin+f'{self.ip.get()} 실제 출력 {target}\n펌프가 분리된 상태를 직접 확인했습니까?',default='no'):return
             if not self.ready(target):return
-            key=str(uuid.uuid4())
+            expires=time.monotonic()+10
+            if remote:
+                if not self.station or not self.station.connected or not self.allow.get() or self.station.sid!=remote['session_id']:return
+                expires=min(expires,time.monotonic()+datetime.fromisoformat(remote['expires_at'].replace('Z','+00:00')).timestamp()-time.time())
+                if expires<=time.monotonic():return
+            key=remote['command_id'] if remote else str(uuid.uuid4())
             if not self.events.reserve(key,target):return
             with self.events.db:self.events.log(f'{key} {reason.strip()[:120]}')
             self.pending=key
+            self.remote=self.station if remote else None
             self.plug.permit.set()
-            self.plug.commands.put_nowait((key,target,time.monotonic()+10))
+            self.plug.commands.put_nowait((key,target,expires))
             self.result.configure(text=target+' PENDING')
         finally:
             self.busy=False
+
+    def receive(self,st,cmd):
+        try:
+            if (self.station is st and st.bench and st.connected and self.allow.get()
+                and cmd['actor']=='operator' and cmd['session_id']==st.sid
+                and cmd['desired'] in ('ON','OFF') and str(uuid.UUID(cmd['command_id']))==cmd['command_id']
+                and isinstance(cmd['reason'],str) and len(cmd['reason'])<=100
+                and 0<datetime.fromisoformat(cmd['expires_at'].replace('Z','+00:00')).timestamp()-time.time()<=11):
+                self.command(cmd['desired'],cmd)
+            if self.pending!=cmd['command_id']:
+                st.result=dict(command_id=cmd['command_id'],state='REJECTED')
+        except (TypeError,ValueError,KeyError,AttributeError):
+            pass
 
     def refresh(self,feed):
         now=time.monotonic()
@@ -173,11 +224,19 @@ class Panel:
         if self.plug and not self.plug.results.empty():
             key,result=self.plug.results.get_nowait()
             self.events.finish(key,result)
+            if self.remote:
+                self.remote.result=dict(command_id=key,state=result)
+                self.remote=None
             self.pending=None
             self.test.set(False)
             self.disarm()
             self.result.configure(text=result)
         p=self.plug.snapshot() if self.plug else EMPTY
+        if self.plug and now-self.last_sample>=2:
+            self.events.sample(p)
+            self.samples=self.events.recent()
+            self.last_sample=now
+            self.draw()
         if p['output']=='UNKNOWN':
             self.test.set(False)
             self.disarm()
@@ -191,8 +250,13 @@ class Panel:
                               foreground='#b3261e' if rows or 'WET' in s else '#164e63')
         frame=feed.current() if feed else None
         if feed:
-            feed.telemetry=(now,json.dumps(dict(sensors=s,power=p,alarms=labels[:20],count=len(rows))).encode())
+            feed.telemetry=(now,json.dumps(dict(sensors=s,power=p,alarms=labels[:20],count=len(rows),samples=[x[1] for x in self.samples[-90:]])).encode())
         if self.station:
+            st=self.station
+            st.bench=bool(self.allow.get() and self.ready('OFF') and frame and not self.busy)
+            if not self.busy and not st.incoming.empty():
+                cmd=st.incoming.get_nowait()
+                self.banner.after_idle(self.receive,st,cmd)
             if changes or now-self.last_offer>=1:
                 self.station.offer(s,p,frame[1] if frame and len(frame[1])<=262144 else None)
                 self.last_offer=now

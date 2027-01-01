@@ -13,7 +13,7 @@ if __name__ == '__main__':
     with tempfile.TemporaryDirectory() as tmp:
         directory = Path(tmp)
         key = secrets.token_urlsafe(32)
-        print('SIMULATION ONLY. Never share this output. Codes expire in 10 minutes.')
+        print('BENCH ONLY - operator can request a physical test-load change. Never share this output. Codes expire in 10 minutes.')
         print('station', key)
         for user in USERS:
             print(user, issue(directory, user))

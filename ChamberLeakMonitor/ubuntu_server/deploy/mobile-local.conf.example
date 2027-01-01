@@ -24,6 +24,12 @@ server {
         proxy_set_header Connection close;
         proxy_pass http://127.0.0.1:8765;
     }
+    location = /mobile/v1/bench {
+        limit_except GET POST { deny all; }
+        proxy_set_header Upgrade "";
+        proxy_set_header Connection close;
+        proxy_pass http://127.0.0.1:8765;
+    }
     location ~ ^/mobile/v1/(state|events)$ {
         limit_except GET { deny all; }
         proxy_set_header Upgrade "";

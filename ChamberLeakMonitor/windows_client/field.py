@@ -23,6 +23,7 @@ class Incidents:
           pragma journal_mode=WAL;
           create table if not exists leaks(id integer primary key,sensor text,opened text,ack text,recovered text,closed text);
           create unique index if not exists active on leaks(sensor) where recovered is null;
+          create table if not exists readings(ts text,watts real,quality text,output text);
           create table if not exists audit(ts text,detail text);
           create table if not exists bench(id text primary key,desired text,result text);
           update bench set result='UNKNOWN' where result='PENDING';
@@ -30,6 +31,14 @@ class Incidents:
         self.state=['UNKNOWN','UNKNOWN']
         self.inputs=self.state.copy()
         self.since=[0,0]
+
+    def sample(self,p):
+        with self.db:
+            self.db.execute('insert into readings values(?,?,?,?)',(utc(),p['watts'],p['meter_quality'],p['output']))
+            self.db.execute('delete from readings where rowid <= (select max(rowid) from readings)-43200')
+
+    def recent(self):
+        return list(self.db.execute('select ts,watts,quality,output from readings order by rowid desc limit 300'))[::-1]
 
     def log(self,detail):
         self.db.execute('insert into audit values(?,?)',(utc(),detail))

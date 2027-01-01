@@ -20,10 +20,10 @@ import okio.ByteString
 import org.json.JSONObject
 import java.util.concurrent.TimeUnit
 
-private val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
+internal val http = OkHttpClient.Builder().followRedirects(false).followSslRedirects(false)
     .pingInterval(12,TimeUnit.SECONDS).callTimeout(12,TimeUnit.SECONDS).build()
 private class Denied : Exception()
-private fun request(url:String, key:String) = Request.Builder().url(url)
+internal fun request(url:String, key:String) = Request.Builder().url(url)
     .header("Authorization","Bearer $key")
 private suspend fun api(base:String, path:String, key:String) = withContext(Dispatchers.IO) {
     val builder=request(base+path,key)
@@ -38,6 +38,8 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
 
 @Composable fun LiveDashboard() {
     val context=androidx.compose.ui.platform.LocalContext.current
+    var notifications by remember { mutableStateOf(context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()) }
+    val permission=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){notifications=it}
     val vault=remember { SessionVault(context.applicationContext) }
     val saved=remember { vault.read() }
     var host by remember { mutableStateOf(saved?.first?.removePrefix("https://")?.substringBefore("/") ?: "") }
@@ -91,7 +93,11 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                         val obj=JSONObject(msg)
                         when(obj.optString("type")){
                             "state" -> { state=obj; lastState=android.os.SystemClock.elapsedRealtime(); age=0L; status="WSS 연결됨" }
-                            "incident" -> history=(listOf(alarm(obj.getJSONObject("data")))+history).distinct().take(100)
+                            "incident" -> {
+                                val event=obj.getJSONObject("data")
+                                history=(listOf(alarm(event))+history).distinct().take(100)
+                                runCatching { notifyLeak(context,event) }
+                            }
                         }
                     }
                 } finally { socket.cancel(); messages.cancel() }
@@ -125,8 +131,10 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
-        Text("챔버 누수 감시   v0.0.4",style=MaterialTheme.typography.headlineSmall)
+        Text("챔버 누수 감시   v0.0.5",style=MaterialTheme.typography.headlineSmall)
         Text(status)
+        if(!notifications) OutlinedButton(onClick={permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}){Text("WSS 누수 알림 허용")}
+        Text("알림은 앱의 WSS 연결 유지 중에만 동작합니다.")
         if(!active){
             Text("현장 시험 · 센서 모의 / P110M 조회",style=MaterialTheme.typography.titleMedium)
             OutlinedTextField(local,{local=it.trim()},label={Text("노트북 사설 IPv4")},singleLine=true)
@@ -167,6 +175,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 if(d.optString("mode")=="simulator") Text("센서 모의 시험 · 펌프 운전 판단 금지")
                 OutlinedButton(onClick={video=!video}){Text(if(video)"영상 닫기" else "시험 영상 보기")}
                 if(video) frame?.let { Image(it.asImageBitmap(),"시험 영상",Modifier.fillMaxWidth()) } ?: Text("영상 대기")
+                Bench(base,access,d,video && frame!=null && age<5000)
             }
             Button(onClick={
                 vault.clear()

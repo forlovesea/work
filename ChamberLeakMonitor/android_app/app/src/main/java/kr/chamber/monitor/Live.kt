@@ -153,7 +153,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
-        Text("챔버 누수 감시   v0.0.6",style=MaterialTheme.typography.headlineSmall)
+        Text("챔버 누수 감시   v0.0.7",style=MaterialTheme.typography.headlineSmall)
         Text(status)
         if(!notifications) OutlinedButton(onClick={permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}){Text("WSS 누수 알림 허용")}
         Text("알림은 앱의 WSS 연결 유지 중에만 동작합니다.")
@@ -173,7 +173,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                     runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
                         android.net.Uri.parse("http://$local:18080/"))) }.onFailure { status="브라우저를 확인하세요" }
                 } else status="노트북 사설 IPv4 확인 필요"
-            }){Text("브라우저로 현장 화면 열기")}
+            }){Text("브라우저로 열기 · 조회 전용")}
             Text("신뢰하는 같은 공유기에서만 사용 · HTTP 비암호화 · 10자리 코드 필요")
             HorizontalDivider()
             Text("별도 TLS 시험 서버 등록",style=MaterialTheme.typography.titleMedium)
@@ -191,6 +191,8 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
         } else {
             val d=state?.optJSONObject("data")
             Text(if(online) "CHAMBER 01  /  "+d?.optString("mode") else "OFFLINE · 상태 미확인")
+            if(online && d!=null) OutlinedButton(onClick={video=!video}){Text(if(video)"영상 닫기" else "시험 영상 보기")}
+            Bench(http,base,access,if(online) d else null,video && frame!=null,age<5000)
             if(online && d!=null) {
                 for(id in listOf("S1","S2")){
                     val value=d.getJSONObject("sensors").getJSONObject(id).getString("state")
@@ -202,9 +204,9 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 Text("출력 "+(if(age<10000) p.optString("output") else "UNKNOWN")+"    $watts W    "+(if(age<10000) p.optString("meter_quality") else "STALE"))
                 if(!p.isNull("meter_observed_at")) Text("마지막 유효 조회 "+p.optString("meter_observed_at"))
                 if(d.optString("mode")=="simulator") Text("센서 모의 시험 · 펌프 운전 판단 금지")
-                OutlinedButton(onClick={video=!video}){Text(if(video)"영상 닫기" else "시험 영상 보기")}
+
                 if(video) frame?.let { Image(it.asImageBitmap(),"시험 영상",Modifier.fillMaxWidth()) } ?: Text("영상 대기")
-                Bench(http,base,access,d,video && frame!=null && age<5000)
+
             }
             Button(onClick={
                 vault.clear()

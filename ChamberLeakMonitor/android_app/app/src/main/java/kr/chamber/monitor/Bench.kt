@@ -31,8 +31,9 @@ fun notifyLeak(context: Context,event:JSONObject){
     nm.notify(event.optString("event_id"),31,n)
 }
 
-@Composable fun Bench(http:okhttp3.OkHttpClient,base:String,key:String,data:JSONObject,videoReady:Boolean){
-    val session=data.getString("session_id")
+@Composable fun Bench(http:okhttp3.OkHttpClient,base:String,key:String,data:JSONObject?,videoReady:Boolean,fresh:Boolean){
+    val session=data?.optString("session_id").orEmpty()
+    var error by remember(key,session){mutableStateOf("제어 권한 조회 중") }
     var info by remember(key,session){ mutableStateOf<JSONObject?>(null) }
     var reason by remember(session){mutableStateOf("")}
     var target by remember(session){mutableStateOf("")}
@@ -40,49 +41,53 @@ fun notifyLeak(context: Context,event:JSONObject){
     var sending by remember(session){mutableStateOf(false)}
     val scope=rememberCoroutineScope()
     LaunchedEffect(key,session){
+        if(session.isEmpty() || key.isEmpty()) return@LaunchedEffect
         while(isActive){
+            error="제어 서버 응답 지연 · 자동 재시도 중"
             info=try{
                 withTimeoutOrNull(4000){withContext(Dispatchers.IO){
                     http.newCall(request(base+"bench",key).build()).execute().use {
-                        if(it.isSuccessful) JSONObject(it.body!!.string()) else null
+                        if(it.isSuccessful) JSONObject(it.body!!.string()) else {
+                            error=when(it.code){
+                                401,403 -> "인증 확인 필요 · 로그아웃 후 새 QR로 등록하세요."
+                                404 -> "제어 API 없음 · Windows v0.0.6 이상에서 TLS로 연결하세요."
+                                else -> "제어 조회 오류 HTTP "+it.code
+                            }
+                            null
+                        }
                     }
                 }}
             }catch(e:CancellationException){throw e}catch(e:Exception){null}
             delay(2500)
         }
     }
-    val snapshot=info ?: return
-    val rows=snapshot.getJSONArray("samples")
-    val points=(0 until rows.length()).map { i->rows.getJSONArray(i).optDouble(2).takeIf{it.isFinite()} }
-    val peak=maxOf(1.0,points.filterNotNull().maxOrNull()?:1.0)
-    Text("전력 이력 · 최근 ${points.size}건 · 최대 눈금 ${"%.1f".format(peak)} W")
-    Canvas(Modifier.fillMaxWidth().height(105.dp)){
-        drawRect(Color(0xff102337))
-        var prev:Offset?=null
-        points.forEachIndexed { i,v->
-            val p=v?.let { Offset(size.width*i/maxOf(1,points.size-1),size.height-5f-((size.height-10)*it/peak).toFloat()) }
-            if(p!=null) {
-                prev?.let { drawLine(Color(0xff67e6ca),it,p,3f) }
-                drawCircle(Color(0xff67e6ca),2f,p)
-            }
-            prev=p
-        }
-    }
-    if(snapshot.optString("user")!="operator"){Text("조회 전용");return}
-    val last=snapshot.optJSONObject("last")
+    val snapshot=info
+    val user=snapshot?.optString("user").orEmpty()
+    HorizontalDivider()
+    Text("P110M 전원 제어 · 시험 부하",style=MaterialTheme.typography.titleLarge)
+    Text("등록 권한   "+user.ifEmpty { "미확인" })
+    val last=snapshot?.optJSONObject("last")
     val state=last?.optString("state")
     if(last!=null) Text("최근 시험 요청  "+last.optString("desired")+" · "+state)
-    val ready=videoReady && snapshot.optBoolean("enabled") && !sending && state!="PENDING" && state!="SENT"
-    val dry=listOf("S1","S2").all { data.getJSONObject("sensors").getJSONObject(it).getString("state")=="DRY" }
-    Text("시험 부하 전용 · 영상 확인과 Windows 현장 승인 필요")
-    OutlinedTextField(reason,{reason=it.take(100)},singleLine=true,label={Text("전환 사유")})
+    val block=when{
+        session.isEmpty() -> "현장 장치 오프라인 · Windows TLS 시작 및 WSS 상태를 확인하세요."
+        snapshot==null || user.isEmpty() -> error
+        else -> controlBlock(user,snapshot.optBoolean("enabled"),videoReady,
+            sending || state=="PENDING" || state=="SENT",reason,fresh,
+            data?.optJSONObject("power")?.optString("output").orEmpty())
+    }
+    val ready=block==null
+    val dry=listOf("S1","S2").all { data?.optJSONObject("sensors")?.optJSONObject(it)?.optString("state")=="DRY" }
+    Text(block ?: "요청 가능 · Windows에서 10초 내 직접 승인하세요.")
+    if(user=="operator" && !dry) Text("ON 잠금 · S1과 S2 모두 DRY여야 합니다.")
+    if(user=="operator") OutlinedTextField(reason,{reason=it.take(100)},singleLine=true,label={Text("전환 사유")})
     Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
         for(action in listOf("OFF","ON")){
             Button(enabled=ready && reason.isNotBlank() && (action=="OFF" || dry),onClick={target=action}){Text("시험 $action 요청")}
         }
     }
-    Text(feedback)
-    if(target!=""){
+    if(feedback.isNotEmpty()) Text(feedback)
+    if(target!="" && ready){
         AlertDialog(onDismissRequest={target=""},title={Text("실제 P110M $target 요청")},
             text={Text("펌프가 분리된 시험 부하만 허용합니다. Windows에서 10초 안에 승인해야 합니다.")},
             dismissButton={TextButton(onClick={target=""}){Text("취소")}},
@@ -104,5 +109,27 @@ fun notifyLeak(context: Context,event:JSONObject){
                     finally{sending=false}
                 }
             }){Text("요청 확인")}})
+    }
+    HorizontalDivider()
+    if(!ready && target.isNotEmpty()) LaunchedEffect(target){target=""}
+    PowerHistory(snapshot)
+}
+
+@Composable private fun PowerHistory(snapshot:JSONObject?){
+    val rows=snapshot?.optJSONArray("samples") ?: return
+    val points=(0 until rows.length()).map { i->rows.getJSONArray(i).optDouble(2).takeIf{it.isFinite()} }
+    val peak=maxOf(1.0,points.filterNotNull().maxOrNull()?:1.0)
+    Text("전력 이력 · 최근 ${points.size}건 · 최대 눈금 ${"%.1f".format(peak)} W")
+    Canvas(Modifier.fillMaxWidth().height(105.dp)){
+        drawRect(Color(0xff102337))
+        var prev:Offset?=null
+        points.forEachIndexed { i,v->
+            val p=v?.let { Offset(size.width*i/maxOf(1,points.size-1),size.height-5f-((size.height-10)*it/peak).toFloat()) }
+            if(p!=null) {
+                prev?.let { drawLine(Color(0xff67e6ca),it,p,3f) }
+                drawCircle(Color(0xff67e6ca),2f,p)
+            }
+            prev=p
+        }
     }
 }

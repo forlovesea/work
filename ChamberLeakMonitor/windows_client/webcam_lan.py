@@ -1,5 +1,6 @@
 """Temporary webcam viewer for a trusted, isolated private LAN."""
 import base64
+from .field_panel import Panel
 import ipaddress
 import secrets
 import socket
@@ -45,18 +46,33 @@ def addresses():
     return list(dict.fromkeys(x for x in result if private(x)))
 
 
-PAGE = """<!doctype html><html lang="ko"><meta charset="utf-8">
+PAGE = r"""<!doctype html><html lang="ko"><meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Chamber · 웹캠</title>
+<title>Chamber · 현장 감시</title>
 <style>
 body{margin:0;background:#091725;color:#e7f3ff;font:16px system-ui;text-align:center}
 header{display:flex;justify-content:space-between;padding:18px;color:#67ebcd}
 img{width:100%;max-height:78vh;object-fit:contain}input,button{font:inherit;border:0;padding:12px;border-radius:8px;margin:5px}
 button{background:#67ebcd}small{display:block;padding:12px;color:#a9b9cb}
-</style><header><b>CHAMBER / CAM</b><span id="status">연결 대기</span></header>
-<form id="login"><input type="password" inputmode="numeric" maxlength="10" placeholder="노트북의 10자리 코드" required>
-<button>보기</button></form><img id="cam" hidden alt="웹캠"><small>내부망 전용 · 영상만 제공 · 가로로 돌려 보세요</small>
+</style><header><b>CHAMBER / FIELD</b><span id="status">연결 대기</span></header>
+<div id="data" style="white-space:pre-line;padding:10px;line-height:1.7"></div><form id="login"><input type="password" inputmode="numeric" maxlength="10" placeholder="노트북의 10자리 코드" required>
+<button>보기</button></form><img id="cam" hidden alt="웹캠"><small>내부망 조회 전용 · 센서 모의 / 전력 실측 · 가로로 돌려 보세요</small>
 <script>
+const panel=document.querySelector('#data');
+async function telemetry(){
+ const ctrl=new AbortController(),timer=setTimeout(()=>ctrl.abort(),2300);
+ try{
+  if(!key || document.hidden){panel.textContent='';return}
+  const r=await fetch('/status',{headers:{Authorization:'Bearer '+key},cache:'no-store',signal:ctrl.signal});
+  if(!r.ok)throw Error();
+  const d=await r.json(),p=d.power;
+  panel.style.color=d.sensors.includes('WET')||d.count?'#ff938b':'#e7f3ff';
+  panel.textContent=['모의 센서   S1 '+d.sensors[0]+'  ·  S2 '+d.sensors[1],
+   'P110M  '+p.output+'   '+(p.watts??'--')+' W   '+p.meter_quality,
+   '미종료 알람 '+d.count+'건',...d.alarms.slice(0,3)].join('\n');
+ }catch(e){panel.textContent='상태 수신 끊김 · 확인 필요'}
+ finally{clearTimeout(timer);setTimeout(telemetry,650)}
+}
 let key=location.hash.slice(1),url='',last=0;
 history.replaceState(null,'',location.pathname);
 const form=document.querySelector('form'),cam=document.querySelector('img'),label=document.querySelector('#status');
@@ -82,7 +98,7 @@ async function poll(){
  setTimeout(poll,wait)
 }
 document.addEventListener('visibilitychange',()=>{if(document.hidden)clearFrame()});
-poll()
+poll();telemetry()
 </script></html>""".encode()
 
 
@@ -95,6 +111,7 @@ def tapo_url(ip,user,password,stream):
 class Feed:
     def __init__(self):
         self.key = f'{secrets.randbelow(10**10):010d}'
+        self.telemetry=None
         self.frame = None
         self.stop = threading.Event()
         self.note = '카메라 연결 중'
@@ -200,11 +217,16 @@ def handler(feed):
                 return self.reply(403)
             if self.path=='/':
                 return self.reply(200,PAGE,'text/html; charset=utf-8')
-            if self.path!='/frame':
+            if self.path not in ('/frame','/status'):
                 return self.reply(404)
             auth=self.headers.get('Authorization','').encode('latin1')
             if not secrets.compare_digest(auth,('Bearer '+feed.key).encode()):
                 return self.reply(401)
+            if self.path=='/status':
+                sample=feed.telemetry
+                if feed.stop.is_set() or not sample or time.monotonic()-sample[0]>2:
+                    return self.reply(503)
+                return self.reply(200,sample[1],'application/json')
             frame=feed.current()
             if frame is None:
                 return self.reply(503)
@@ -226,12 +248,15 @@ def photo(image):
     return tk.PhotoImage(data=base64.b64encode(cv.imencode('.png',image)[1].tobytes()))
 
 
-def main():
+def main(test=False):
     root=tk.Tk()
-    root.title('Chamber · Tapo C320WS LAN v0.2.0')
+    root.title('Chamber Leak Monitor · 현장 시험 v0.0.4')
     root.option_add('*Font','{Malgun Gothic} 11')
-    panel=ttk.Frame(root,padding=18)
-    panel.pack()
+    book=ttk.Notebook(root)
+    book.pack(fill='both',expand=True)
+    panel=ttk.Frame(book,padding=18)
+    book.add(panel,text=' C320WS · S25 연결 ')
+    field=Panel(book,private,":memory:" if test else None)
     ttk.Label(panel,text='Tapo C320WS   /   같은 공유기 전용',font=('Malgun Gothic',16,'bold')).pack(anchor='w')
     ttk.Label(panel,text='암호화되지 않은 HTTP 영상입니다. 신뢰하는 사설망에서만 사용하세요.').pack(anchor='w',pady=7)
     row=ttk.Frame(panel)
@@ -330,18 +355,27 @@ def main():
             else:
                 preview.configure(image='')
             status.configure(text=feed.note if frame or not feed.frame else '신호 없음 · 중지 후 다시 시작하세요')
-        root.after(180,refresh)
+        field.refresh(feed)
+        root.after(150,refresh)
 
     start_button=ttk.Button(row,text='시작',command=start)
     start_button.pack(side='left',padx=5)
     ttk.Button(row,text='중지',command=stop).pack(side='left')
-    root.protocol('WM_DELETE_WINDOW',lambda:(stop(),root.destroy()))
+    root.protocol('WM_DELETE_WINDOW',lambda:field.shutdown() and (stop(),root.destroy()))
     refresh()
+    if test:
+        root.withdraw()
+        root.update_idletasks()
+        assert len(book.tabs())==2
+        field.shutdown()
+        root.destroy()
+        return
     root.mainloop()
 
 
 def smoke():
     import urllib.request
+    main(test=True)
     assert cv.videoio_registry.hasBackend(cv.CAP_FFMPEG)
     assert tapo_url('192.168.0.2','a@b','p:/#','stream2')=='rtsp://a%40b:p%3A%2F%23@192.168.0.2:554/stream2'
     feed=Feed()
@@ -350,18 +384,24 @@ def smoke():
     root=tk.Tk()
     root.withdraw()
     photo(qr(url))
+    panel=Panel(ttk.Notebook(root),private,':memory:')
+    panel.refresh(feed)
+    assert panel.shutdown()
     root.destroy()
     with ThreadingHTTPServer(('127.0.0.1',0),handler(feed)) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
         address='http://%s:%s/'%server.server_address
         client=urllib.request.build_opener(urllib.request.ProxyHandler({}))
         assert client.open(address).read()==PAGE
-        def get(key):
+        def get(key,path='frame'):
             try:
-                return client.open(urllib.request.Request(address+'frame',headers={'Authorization':'Bearer '+key}))
+                return client.open(urllib.request.Request(address+path,headers={'Authorization':'Bearer '+key}))
             except urllib.error.HTTPError as exc:
                 return exc
         assert get('bad').code==401
+        assert get('bad','status').code==401
+        feed.telemetry=(time.monotonic(),b'{}')
+        assert get(feed.key,'status').read()==b'{}'
         assert get(feed.key).code==503
         feed.frame=(time.monotonic(),cv.imencode('.jpg',qr(url))[1].tobytes(),None)
         assert get(feed.key).read()==feed.frame[1]

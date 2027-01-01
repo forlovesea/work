@@ -52,6 +52,15 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     var refresh by remember { mutableStateOf(saved?.second ?: "") }
     var base by remember { mutableStateOf(saved?.first ?: "") }
     val scope=rememberCoroutineScope()
+    var local by remember { mutableStateOf("") }
+    var lastState by remember { mutableLongStateOf(0L) }
+    var age by remember { mutableLongStateOf(0L) }
+    LaunchedEffect(lastState) {
+        while(isActive) {
+            age=android.os.SystemClock.elapsedRealtime()-lastState
+            delay(500)
+        }
+    }
     LaunchedEffect(active) {
         if(!active) return@LaunchedEffect
         var expiry=0L
@@ -81,7 +90,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                         val msg=withTimeoutOrNull(22000){ messages.receiveCatching().getOrNull() } ?: break
                         val obj=JSONObject(msg)
                         when(obj.optString("type")){
-                            "state" -> { state=obj; status="WSS 연결됨" }
+                            "state" -> { state=obj; lastState=android.os.SystemClock.elapsedRealtime(); age=0L; status="WSS 연결됨" }
                             "incident" -> history=(listOf(alarm(obj.getJSONObject("data")))+history).distinct().take(100)
                         }
                     }
@@ -116,9 +125,22 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
-        Text("챔버 누수 감시   v0.0.3",style=MaterialTheme.typography.headlineSmall)
+        Text("챔버 누수 감시   v0.0.4",style=MaterialTheme.typography.headlineSmall)
         Text(status)
         if(!active){
+            Text("현장 시험 · 센서 모의 / P110M 조회",style=MaterialTheme.typography.titleMedium)
+            OutlinedTextField(local,{local=it.trim()},label={Text("노트북 사설 IPv4")},singleLine=true)
+            OutlinedButton(onClick={
+                val ip=local.split('.').mapNotNull { it.toIntOrNull() }
+                if(ip.size==4 && ip.joinToString(".")==local && ip.all{it in 0..255} &&
+                    (ip[0]==10 || ip[0]==192 && ip[1]==168 || ip[0]==172 && ip[1] in 16..31)){
+                    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
+                        android.net.Uri.parse("http://$local:18080/"))) }.onFailure { status="브라우저를 확인하세요" }
+                } else status="노트북 사설 IPv4 확인 필요"
+            }){Text("브라우저로 현장 화면 열기")}
+            Text("신뢰하는 같은 공유기에서만 사용 · HTTP 비암호화 · 10자리 코드 필요")
+            HorizontalDivider()
+            Text("별도 TLS 시험 서버 등록",style=MaterialTheme.typography.titleMedium)
             OutlinedTextField(host,{host=it.trim()},label={Text("서버 주소:11443")},singleLine=true)
             OutlinedTextField(code,{code=it.trim()},label={Text("일회용 등록 코드")},singleLine=true,
                 visualTransformation=PasswordVisualTransformation())
@@ -139,8 +161,10 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                         style=MaterialTheme.typography.headlineMedium)
                 }
                 val p=d.getJSONObject("power")
-                val watts=if(p.optString("meter_quality")=="VALID") p.optString("watts") else "--"
-                Text("출력 "+p.optString("output")+"    $watts W    "+p.optString("meter_quality"))
+                val watts=if(age<10000 && p.optString("meter_quality")=="VALID") p.optString("watts") else "--"
+                Text("출력 "+(if(age<10000) p.optString("output") else "UNKNOWN")+"    $watts W    "+(if(age<10000) p.optString("meter_quality") else "STALE"))
+                if(!p.isNull("meter_observed_at")) Text("마지막 유효 조회 "+p.optString("meter_observed_at"))
+                if(d.optString("mode")=="simulator") Text("센서 모의 시험 · 펌프 운전 판단 금지")
                 OutlinedButton(onClick={video=!video}){Text(if(video)"영상 닫기" else "시험 영상 보기")}
                 if(video) frame?.let { Image(it.asImageBitmap(),"시험 영상",Modifier.fillMaxWidth()) } ?: Text("영상 대기")
             }

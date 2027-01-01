@@ -29,7 +29,16 @@ async def read(device):
     return output, None, 'UNAVAILABLE'
 
 async def switch(device, target):
-    await (device.turn_on() if target == 'ON' else device.turn_off())
+    if target not in ('ON','OFF'):
+        raise ValueError()
+    if isinstance(device, Mock):
+        await (device.turn_on() if target == 'ON' else device.turn_off())
+    else:
+        initial=await read(device)
+        if device.model.split('(')[0].strip()!='P110M' or initial[0]=='UNKNOWN':
+            raise ValueError()
+        if initial[0]!=target:
+            await device.protocol.query({'set_device_info':{'device_on':target=='ON'}},retry_count=0)
     result = await read(device)
     if result[0] != target:
         raise RuntimeError('READBACK_MISMATCH')

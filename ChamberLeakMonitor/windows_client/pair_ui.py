@@ -1,5 +1,11 @@
 import tkinter as tk
-from tkinter import ttk,messagebox
+from tkinter import ttk,messagebox,simpledialog
+import secrets
+from .preferences import derive
+
+def valid_unlock(value):
+    return bool(value and secrets.compare_digest(derive(value,'89a643c0ecd99849313383ad609e0fb4'),'f810a7ec7b4f84d10183085904db5a092067fb5a7443311c2feea7bf2ae7a620'))
+
 import cv2 as cv
 import numpy as np
 from .local_tls import LocalTLS,USERS
@@ -19,12 +25,43 @@ class PairUI:
         self.select.pack(side='left',padx=6)
         self.select.bind('<<ComboboxSelected>>',self.choose)
         self.sync()
+        self.open_mode=tk.BooleanVar(master=roles,value=False)
+        self.unlock=ttk.Checkbutton(roles,text='앱 사용자 제한 없음',variable=self.open_mode,command=self.toggle_public)
+        self.unlock.pack(side='left',padx=4)
+        ttk.Button(roles,text='공용 QR',command=self.show_public).pack(side='left')
         bar=ttk.Frame(panel)
         bar.pack(fill='x')
         for name,fn in [('QR 발급',self.register),('QR 숨기기',self.hide),('등록 취소',self.revoke)]:
             ttk.Button(bar,text=name,command=fn).pack(side='left',padx=2)
         self.roles=roles
         self.bar=bar
+
+    def toggle_public(self):
+        if self.open_mode.get():
+            self.open_mode.set(False)
+            value=simpledialog.askstring('공용 조회 허용','같은 네트워크에서 공용 QR로 영상·상태·알람을 조회할 수 있습니다.\n설정 암호를 입력하세요.',show='*',parent=self.roles)
+            if value is None:return
+            if not valid_unlock(value):
+                return messagebox.showerror('인증 실패','설정 암호가 일치하지 않습니다.')
+            self.open_mode.set(True)
+            if self.local:self.show_public()
+            else:self.info.configure(text='공용 조회 허용 · 시작하면 공용 QR이 표시됩니다.')
+        else:
+            self.hide()
+            if self.local:
+                try:self.local.shared(False)
+                except (RuntimeError,TimeoutError):
+                    self.stop()
+                    return messagebox.showerror('공용 조회','공용 접속 해제를 확인할 수 없어 TLS 연결을 종료했습니다.')
+            self.info.configure(text='공용 조회 종료 · ID와 암호 필요')
+
+    def show_public(self):
+        if not self.open_mode.get():
+            return messagebox.showinfo('공용 QR','앱 사용자 제한 없음에 체크하고 설정 암호를 입력하세요.')
+        if not self.local:return messagebox.showinfo('공용 QR','먼저 시작을 누르세요.')
+        self.hide()
+        self.display(self.local.shared(True))
+        self.info.configure(text='공용 조회 전용 · 여러 휴대전화에서 스캔 가능 · 체크 해제 시 모두 종료')
 
     def sync(self):
         accounts=self.settings.data['accounts']
@@ -102,12 +139,15 @@ class PairUI:
         user=self.role.get()
         record=self.settings.data['accounts'].get(user)
         if not record:return messagebox.showinfo('등록','앱 사용자 관리에서 ID와 암호를 등록하세요.')
-        matrix=cv.QRCodeEncoder_create().encode(self.local.pairing(user,record))
+        self.display(self.local.pairing(user,record))
+        self.info.configure(text=f'{record["name"]} · 1회용 10분 · 앱에서 스캔 후 QR 숨기기')
+        self.timer=self.code.after(600000,self.hide)
+
+    def display(self,payload):
+        matrix=cv.QRCodeEncoder_create().encode(payload)
         matrix=np.pad(matrix,4,constant_values=255)
         self.code.image=self.photo(cv.resize(matrix,None,fx=4,fy=4,interpolation=cv.INTER_NEAREST))
         self.code.configure(image=self.code.image)
-        self.info.configure(text=f'{record["name"]} · 1회용 10분 · 앱에서 스캔 후 QR 숨기기')
-        self.timer=self.code.after(600000,self.hide)
 
     def start(self,ip):
         self.local=LocalTLS(ip)
@@ -115,8 +155,10 @@ class PairUI:
         self.field.station.worker.start()
         self.field.ws.configure(state='disabled')
         self.hide()
+        if self.open_mode.get():self.show_public()
 
     def stop(self):
+        self.open_mode.set(False)
         self.sync()
         if not self.local:return
         self.hide()

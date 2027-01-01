@@ -39,6 +39,7 @@ class Sessions:
         self.store = store
         self.lock = asyncio.Lock()
         self.rows = {}
+        self.guests = None  # enabled only by the local Windows TLS gateway
 
     def registration(self, user):
         try:
@@ -49,6 +50,7 @@ class Sessions:
     def identify(self, header, kind='access'):
         if not header.startswith('Bearer ') or not 20 < len(header) < 128:
             raise HTTPException(401)
+        if kind=='access' and self.guests and self.guests.access(header):return 'guest'
         value = digest(header[7:])
         now = time.time()
         for user in USERS:
@@ -60,6 +62,9 @@ class Sessions:
 
     async def grant(self, header, enroll):
         async with self.lock:
+            if self.guests:
+                result=self.guests.grant(header,enroll)
+                if result:return result
             now = int(time.time())
             if enroll:
                 if not header.startswith('Bearer ') or not 20 < len(header) < 128:
@@ -106,6 +111,9 @@ def mount(app):
         obj = sessions()
         async with obj.lock:
             user = obj.identify(authorization)
+            if user=='guest':
+                obj.guests.logout(authorization)
+                return {'ok':True}
             row = dict(epoch=obj.rows[user]['epoch'])
             await obj.store.save(('mobile', user, row))
             obj.rows[user] = row

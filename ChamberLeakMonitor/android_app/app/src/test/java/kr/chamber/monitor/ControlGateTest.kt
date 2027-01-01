@@ -5,7 +5,7 @@ import org.junit.Assert.*
 
 class ControlGateTest {
     @Test fun blockedWhenNotOperator(){
-        for(user in listOf("","viewer2","viewer3","viewer4","viewer5"))
+        for(user in listOf("","guest","viewer2","viewer3","viewer4","viewer5"))
             assertNotNull(controlBlock(user,true,true,false,"test",true,"ON"))
     }
     @Test fun openDialogBeforeReason(){

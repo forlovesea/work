@@ -14,7 +14,7 @@ internal data class Pairing(val host:String,val code:String,val cert:String,val 
 internal fun parsePair(text:String):Pairing {
     require(text.length in 100..1800)
     val parts=text.split('|')
-    require(parts.size==5 && parts[0]=="CLM7" && parts[4].matches(Regex("[A-Za-z0-9_.-]{1,32}")))
+    require(parts.size==5 && ((parts[0]=="CLM7" && parts[4].matches(Regex("[A-Za-z0-9_.-]{1,32}"))) || (parts[0]=="CLM8" && parts[4].isEmpty())))
     val ip=parts[1].split('.').map { it.toInt() }
     require(ip.size==4 && ip.joinToString(".")==parts[1] && ip.all{it in 0..255})
     require(ip[0]==10 || (ip[0]==192 && ip[1]==168) || (ip[0]==172 && ip[1] in 16..31))

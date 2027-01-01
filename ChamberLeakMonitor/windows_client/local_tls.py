@@ -14,6 +14,7 @@ import time
 
 import uvicorn
 from .preferences import derive
+from .guest import Guests
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes,serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -60,7 +61,7 @@ class LocalTLS:
         try:
             self.socket.bind((ip,port))
             self.port=self.socket.getsockname()[1]
-            backend=laboratory(self.phones,self.token)
+            backend=self.backend=laboratory(self.phones,self.token)
 
             async def restricted(scope,receive,send):
                 if scope['type']!='lifespan':
@@ -107,6 +108,8 @@ class LocalTLS:
     async def authenticate(self,headers):
         auth=[v for k,v in headers if k==b'authorization']
         credentials=[v for k,v in headers if k==b'x-chamber-login']
+        guests=self.backend.state.mobile.guests
+        if guests and len(auth)==1 and guests.matches(auth[0].decode('latin1')):return True
         if len(auth)!=1 or len(credentials)!=1 or len(credentials[0])>1024:return False
         row=self.pending.get(auth[0])
         if not row or row['expires']<=time.monotonic() or row['busy'] or row['tries']<=0:return False
@@ -136,6 +139,16 @@ class LocalTLS:
                     expires=time.monotonic()+600,tries=5,busy=False)
             return code
         return asyncio.run_coroutine_threadsafe(update(),self.loop).result(timeout=3)
+
+    def shared(self,enabled):
+        async def change():
+            sessions=self.backend.state.mobile
+            if not enabled:
+                sessions.guests=None
+                return None
+            if sessions.guests is None:sessions.guests=Guests()
+            return '|'.join(('CLM8',self.ip,sessions.guests.code,self.der,''))
+        return asyncio.run_coroutine_threadsafe(change(),self.loop).result(timeout=3)
 
     def pairing(self,user,account):
         return '|'.join(('CLM7',self.ip,self._issue(user,account=account),self.der,account['name']))

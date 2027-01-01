@@ -79,8 +79,8 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 access=""
                 login=pair.login
                 password=""
-                status="ID 확인 후 암호를 입력하세요."
-                active=false
+                status=if(login.isEmpty()) "공용 조회 연결 중" else "ID 확인 후 암호를 입력하세요."
+                active=login.isEmpty()
             }.onFailure { status="등록 QR과 노트북·휴대전화 시간을 확인하세요" }
         }
     }
@@ -133,7 +133,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 } finally { socket.cancel(); messages.cancel() }
             } catch(e:CancellationException){ throw e }
             catch(e:Denied){ vault.clear(); active=false; password=""; refresh=""; access=""
-                if(login.isEmpty()){code="";status="인증 만료 · 재등록 필요"}
+                if(login.isEmpty()){code="";status="등록 만료 또는 공용 조회 종료 · 새 QR을 스캔하세요."}
                 else status="암호 또는 QR을 확인하세요. 5회 실패 또는 10분 경과 시 QR을 재발급하세요.";  state=null; history=emptyList(); break }
             catch(e:Exception){
                 if(login.isNotEmpty()){
@@ -167,7 +167,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
-        Text("챔버 누수 감시   v0.0.11",style=MaterialTheme.typography.headlineSmall)
+        Text("챔버 누수 감시   v0.0.12",style=MaterialTheme.typography.headlineSmall)
         Text(status)
         if(!notifications) OutlinedButton(onClick={permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}){Text("WSS 누수 알림 허용")}
         Text("알림은 앱의 WSS 연결 유지 중에만 동작합니다.")
@@ -176,7 +176,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 scan.launch(com.journeyapps.barcodescanner.ScanOptions().setDesiredBarcodeFormats("QR_CODE")
                     .setOrientationLocked(false).setBeepEnabled(false).setPrompt("노트북의 기기 등록 QR을 스캔하세요"))
             }){Text("노트북 TLS 등록 QR 스캔")}
-            Text("신뢰하는 현장 노트북의 QR만 스캔하세요.")
+            Text("신뢰하는 노트북의 QR만 스캔하세요. 공용 QR은 암호 없이 조회 전용으로 연결됩니다.")
             if(login.isNotEmpty()){
                 Text("등록 ID   $login")
                 OutlinedTextField(password,{ password=it.take(128) },label={Text("Windows에 등록한 앱 암호")},

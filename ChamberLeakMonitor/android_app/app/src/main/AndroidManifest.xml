@@ -2,7 +2,7 @@
  <uses-permission android:name="android.permission.INTERNET"/>
  <uses-permission android:name="android.permission.POST_NOTIFICATIONS"/>
  <uses-permission android:name="android.permission.CAMERA"/>
- <application android:icon="@mipmap/chamber" android:roundIcon="@mipmap/chamber" android:allowBackup="false" android:usesCleartextTraffic="false" android:label="Chamber v0.0.11" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+ <application android:icon="@mipmap/chamber" android:roundIcon="@mipmap/chamber" android:allowBackup="false" android:usesCleartextTraffic="false" android:label="Chamber v0.0.12" android:theme="@android:style/Theme.Material.Light.NoActionBar">
   <activity android:name=".MainActivity" android:exported="true">
    <intent-filter>
     <action android:name="android.intent.action.MAIN"/>

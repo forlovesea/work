@@ -25,8 +25,12 @@ internal val http = OkHttpClient.Builder().followRedirects(false).followSslRedir
 private class Denied : Exception()
 internal fun request(url:String, key:String) = Request.Builder().url(url)
     .header("Authorization","Bearer $key")
-private suspend fun api(http:OkHttpClient,base:String, path:String, key:String) = withContext(Dispatchers.IO) {
+private suspend fun api(http:OkHttpClient,base:String, path:String, key:String,login:String="",password:String="") = withContext(Dispatchers.IO) {
     val builder=request(base+path,key)
+    if(path=="enroll" && login.isNotEmpty()){
+        builder.header("X-Chamber-Login",android.util.Base64.encodeToString(
+            "$login:$password".toByteArray(Charsets.UTF_8),android.util.Base64.NO_WRAP))
+    }
     if(path!="events") builder.post(ByteArray(0).toRequestBody())
     http.newCall(builder.build()).execute().use {
         if(it.code==401) throw Denied()
@@ -62,6 +66,8 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     var access by remember { mutableStateOf("") }
     var refresh by remember { mutableStateOf(saved?.second ?: "") }
     var base by remember { mutableStateOf(saved?.first ?: "") }
+    var login by remember { mutableStateOf("") }
+    var password by remember { mutableStateOf("") }
     val scan=androidx.activity.compose.rememberLauncherForActivityResult(com.journeyapps.barcodescanner.ScanContract()){ result->
         result.contents?.let { text->
             runCatching { parsePair(text) }.onSuccess { pair->
@@ -71,12 +77,14 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 code=pair.code
                 refresh=""
                 access=""
-                active=true
+                login=pair.login
+                password=""
+                status="ID 확인 후 암호를 입력하세요."
+                active=false
             }.onFailure { status="등록 QR과 노트북·휴대전화 시간을 확인하세요" }
         }
     }
     val scope=rememberCoroutineScope()
-    var local by remember { mutableStateOf("") }
     var lastState by remember { mutableLongStateOf(0L) }
     var age by remember { mutableLongStateOf(0L) }
     LaunchedEffect(lastState) {
@@ -92,8 +100,8 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
             try {
                 status="연결 중"
                 if(android.os.SystemClock.elapsedRealtime()>=expiry) {
-                    val grant=if(refresh.isEmpty()) api(http,base,"enroll",code) else api(http,base,"refresh",refresh)
-                    code=""
+                    val grant=if(refresh.isEmpty()) api(http,base,"enroll",code,login,password) else api(http,base,"refresh",refresh)
+                    code="";password="";login=""
                     access=grant.getString("access_token")
                     refresh=grant.getString("refresh_token")
                     vault.save(base,refresh,cert)
@@ -124,8 +132,14 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                     }
                 } finally { socket.cancel(); messages.cancel() }
             } catch(e:CancellationException){ throw e }
-            catch(e:Denied){ vault.clear(); active=false; code=""; refresh=""; access=""; status="인증 만료 · 재등록 필요"; state=null; history=emptyList(); break }
-            catch(e:Exception){ }
+            catch(e:Denied){ vault.clear(); active=false; password=""; refresh=""; access=""
+                if(login.isEmpty()){code="";status="인증 만료 · 재등록 필요"}
+                else status="암호 또는 QR을 확인하세요. 5회 실패 또는 10분 경과 시 QR을 재발급하세요.";  state=null; history=emptyList(); break }
+            catch(e:Exception){
+                if(login.isNotEmpty()){
+                    active=false;password="";status="등록 연결 실패 · 네트워크와 QR을 확인하세요.";break
+                }
+            }
             state=null
             status="연결 중단 · 재시도 중"
             delay(2000)
@@ -153,7 +167,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
-        Text("챔버 누수 감시   v0.0.10",style=MaterialTheme.typography.headlineSmall)
+        Text("챔버 누수 감시   v0.0.11",style=MaterialTheme.typography.headlineSmall)
         Text(status)
         if(!notifications) OutlinedButton(onClick={permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}){Text("WSS 누수 알림 허용")}
         Text("알림은 앱의 WSS 연결 유지 중에만 동작합니다.")
@@ -163,19 +177,14 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                     .setOrientationLocked(false).setBeepEnabled(false).setPrompt("노트북의 기기 등록 QR을 스캔하세요"))
             }){Text("노트북 TLS 등록 QR 스캔")}
             Text("신뢰하는 현장 노트북의 QR만 스캔하세요.")
-            HorizontalDivider()
-            Text("현장 시험 · 센서 모의 / P110M 조회",style=MaterialTheme.typography.titleMedium)
-            OutlinedTextField(local,{local=it.trim()},label={Text("노트북 사설 IPv4")},singleLine=true)
-            OutlinedButton(onClick={
-                val ip=local.split('.').mapNotNull { it.toIntOrNull() }
-                if(ip.size==4 && ip.joinToString(".")==local && ip.all{it in 0..255} &&
-                    (ip[0]==10 || ip[0]==192 && ip[1]==168 || ip[0]==172 && ip[1] in 16..31)){
-                    runCatching { context.startActivity(android.content.Intent(android.content.Intent.ACTION_VIEW,
-                        android.net.Uri.parse("http://$local:18080/"))) }.onFailure { status="브라우저를 확인하세요" }
-                } else status="노트북 사설 IPv4 확인 필요"
-            }){Text("브라우저로 열기 · 조회 전용")}
-            Text("신뢰하는 같은 공유기에서만 사용 · HTTP 비암호화 · 10자리 코드 필요")
-            HorizontalDivider()
+            if(login.isNotEmpty()){
+                Text("등록 ID   $login")
+                OutlinedTextField(password,{ password=it.take(128) },label={Text("Windows에 등록한 앱 암호")},
+                    singleLine=true,visualTransformation=PasswordVisualTransformation(),
+                    keyboardOptions=androidx.compose.foundation.text.KeyboardOptions(keyboardType=androidx.compose.ui.text.input.KeyboardType.Password))
+                Button(enabled=password.isNotBlank(),onClick={active=true}){Text("인증 및 연결")}
+                TextButton(onClick={login="";password="";code="";cert="";host="";status="등록 대기"}){Text("등록 취소")}
+            } else {
             Text("별도 TLS 시험 서버 등록",style=MaterialTheme.typography.titleMedium)
             OutlinedTextField(host,{host=it.trim()},label={Text("서버 주소:11443")},singleLine=true)
             OutlinedTextField(code,{code=it.trim()},label={Text("일회용 등록 코드")},singleLine=true,
@@ -188,6 +197,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 } else status="서버 주소 확인 필요"
             }){Text("등록 및 연결")}
             Text("시험용 · 등록 후 자동 재접속합니다. 로그아웃하면 새 코드가 필요합니다.")
+            }
         } else {
             val d=state?.optJSONObject("data")
             Text(if(online) "CHAMBER 01  /  "+d?.optString("mode") else "OFFLINE · 상태 미확인")
@@ -212,7 +222,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 vault.clear()
                 val old=access
                 val url=base
-                active=false; state=null; access=""; refresh=""; code=""; history=emptyList(); video=false
+                active=false; password="";login="";state=null; access=""; refresh=""; code=""; history=emptyList(); video=false
                 status="연결 종료"
                 if(old.isNotEmpty()) scope.launch { runCatching { api(http,url,"logout",old) } }
             }){Text("연결 종료 및 로그아웃")}

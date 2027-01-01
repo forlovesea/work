@@ -132,7 +132,6 @@ class Panel:
         except ValueError:
             self.ws_status.configure(text='시험 주소 및 토큰 확인')
             return
-        self.token.delete(0,'end')
         self.station.worker.start()
         self.ws.configure(text='WSS 종료')
 
@@ -176,7 +175,6 @@ class Panel:
                 self.result.configure(text='주소·계정 확인')
                 return
             self.plug=Plug(ip,self.user.get().strip(),self.password.get())
-            self.password.delete(0,'end')
             self.connect.configure(text='조회 종료')
             self.result.configure(text='읽기 전용')
         for box in (self.ip,self.user,self.password):

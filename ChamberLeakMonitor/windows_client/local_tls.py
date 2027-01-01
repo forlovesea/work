@@ -13,6 +13,7 @@ import threading
 import time
 
 import uvicorn
+from .preferences import derive
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes,serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -47,6 +48,7 @@ class LocalTLS:
         addr=ipaddress.IPv4Address(ip)
         if not any(addr in ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','127.0.0.0/8')):
             raise ValueError('private network required')
+        self.pending={}
         self.ip=ip
         self.temp=tempfile.TemporaryDirectory(prefix='chamber-lan-')
         folder=Path(self.temp.name)
@@ -63,6 +65,10 @@ class LocalTLS:
             async def restricted(scope,receive,send):
                 if scope['type']!='lifespan':
                     path=scope['path']
+                    if path=='/mobile/v1/enroll' and scope['type']=='http':
+                        if not await self.authenticate(scope['headers']):
+                            await send({'type':'http.response.start','status':401,'headers':[]})
+                            return await send({'type':'http.response.body','body':b'{}'})
                     station=path=='/station/v1/ws/state' and scope['client'][0]==ip
                     if not station and path not in {
                         '/mobile/v1/'+suffix for suffix in ('enroll','refresh','logout','state','events','bench','ws/state','ws/video')}:
@@ -98,14 +104,41 @@ class LocalTLS:
             await self.server.serve(sockets=[self.socket])
         asyncio.run(run())
 
-    def _issue(self,user,revoke=False):
+    async def authenticate(self,headers):
+        auth=[v for k,v in headers if k==b'authorization']
+        credentials=[v for k,v in headers if k==b'x-chamber-login']
+        if len(auth)!=1 or len(credentials)!=1 or len(credentials[0])>1024:return False
+        row=self.pending.get(auth[0])
+        if not row or row['expires']<=time.monotonic() or row['busy'] or row['tries']<=0:return False
+        row['tries']-=1
+        row['busy']=True
+        try:
+            name,password=base64.b64decode(credentials[0],validate=True).decode().split(':',1)
+            record=row['account']
+            if name!=record['name'] or not 8<=len(password)<=128:return False
+            check=await asyncio.to_thread(derive,password,record['salt'])
+            if self.pending.get(auth[0]) is not row or not secrets.compare_digest(check,record['check']):
+                return False
+            self.pending.pop(auth[0])
+            return True
+        except ValueError:
+            return False
+        finally:
+            row['busy']=False
+
+    def _issue(self,user,revoke=False,account=None):
         # Serialize replacement with the relay's synchronous registration reads.
         async def update():
-            return issue(self.phones,user,revoke)
+            code=issue(self.phones,user,revoke)
+            self.pending={k:v for k,v in self.pending.items() if v['slot']!=user}
+            if not revoke:
+                self.pending[('Bearer '+code).encode()]=dict(slot=user,account=account,
+                    expires=time.monotonic()+600,tries=5,busy=False)
+            return code
         return asyncio.run_coroutine_threadsafe(update(),self.loop).result(timeout=3)
 
-    def pairing(self,user):
-        return '|'.join(('CLM6',self.ip,self._issue(user),self.der))
+    def pairing(self,user,account):
+        return '|'.join(('CLM7',self.ip,self._issue(user,account=account),self.der,account['name']))
 
     def revoke(self,user):
         self._issue(user,True)

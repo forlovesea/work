@@ -260,7 +260,7 @@ def main(test=False):
     icon=str(Path(__file__).with_name('drop.ico'))
     root.iconbitmap(default=icon)
     root.iconbitmap(icon)
-    root.title('Chamber Leak Monitor · 현장 시험 v0.0.10')
+    root.title('Chamber Leak Monitor · 현장 시험 v0.0.11')
     root.option_add('*Font','{Malgun Gothic} 11')
     book=ttk.Notebook(root)
     book.pack(fill='both',expand=True)
@@ -289,7 +289,7 @@ def main(test=False):
         box.pack(side='left',padx=5)
         entries.append(box)
     camera,user,password=entries
-    status=ttk.Label(panel,text='시작 → 권한 선택 → QR 발급 → S25 앱에서 스캔 · viewer2~5는 조회 전용')
+    status=ttk.Label(panel,text='앱 사용자 관리 → 시작 → ID 선택 → QR 발급 → 앱에서 스캔 후 암호 입력')
     status.pack(pady=10)
     view=ttk.Frame(panel)
     view.pack()
@@ -299,20 +299,48 @@ def main(test=False):
     code.pack(side='left')
     info=ttk.Label(panel,text='')
     info.pack(pady=8)
-    pair=PairUI(panel,field,code,info,photo)
+    from .preferences import Settings
+    from tkinter import messagebox
+    import tempfile
+    temp=tempfile.TemporaryDirectory() if test else None
+    try:
+        settings=Settings(Path(temp.name)/'test.dat' if test else None)
+    except (OSError,ValueError):
+        messagebox.showerror('설정 열기 실패','Windows 사용자 계정과 보호된 settings.dat 파일을 확인하세요. 기존 파일은 유지됩니다.')
+        root.destroy()
+        return
+    pair=PairUI(panel,field,code,info,photo,settings)
+    pair.manage(book)
+    boxes=dict(host=host,source=index,camera=camera,user=user,password=password,
+               plug=field.ip,account=field.user,secret=field.password,wss=field.host,token=field.token)
+    def restore():
+        if feed or field.plug or field.station:
+            return messagebox.showinfo('설정','연결을 중지한 후 불러오세요.')
+        for k,value in settings.data['devices'].items():
+            if k not in boxes:continue
+            b=boxes[k]
+            if isinstance(b,ttk.Combobox):b.set(value)
+            else:
+                b.delete(0,'end')
+                b.insert(0,value)
+    def save():
+        try:
+            settings.save(devices={k:b.get() for k,b in boxes.items()})
+        except OSError:
+            return messagebox.showerror('설정','저장 실패 · Windows 계정 및 폴더 권한을 확인하세요.')
+        messagebox.showinfo('설정','카메라, P110M 및 시험 WSS 설정을 현재 Windows 계정으로 암호화해 저장했습니다.')
+    ttk.Button(pair.bar,text='장치 설정 저장',command=save).pack(side='right')
+    ttk.Button(pair.bar,text='불러오기',command=restore).pack(side='right')
+    feed=None
+    restore()
     pair.roles.pack_configure(before=view)
     pair.bar.pack_configure(before=view)
-    feed=server=None
-
     def stop():
-        nonlocal feed,server
+        nonlocal feed
         if feed:
             feed.stop.set()
             pair.stop()
-            if server:
-                server.shutdown()
-                server.server_close()
-            feed=server=None
+            feed=None
         for item in (preview,code):
             item.configure(image='')
             item.image=None
@@ -325,7 +353,7 @@ def main(test=False):
             field.configure(state='normal')
 
     def start():
-        nonlocal feed,server
+        nonlocal feed
         ip=host.get().strip()
         if not private(ip):
             status.configure(text='노트북의 사설 IPv4 주소를 입력하세요.')
@@ -344,28 +372,16 @@ def main(test=False):
                 return
         new=Feed()
         try:
-            if pair.legacy.get():
-                server=LAN((ip,PORT),handler(new))
-            else:
-                if field.station:
-                    status.configure(text='기존 시험 WSS 연결을 먼저 종료하세요.')
-                    return
-                pair.start(ip)
+            if field.station:
+                status.configure(text='기존 시험 WSS 연결을 먼저 종료하세요.')
+                return
+            pair.start(ip)
         except (OSError,RuntimeError,ValueError):
             status.configure(text='노트북 IPv4 주소 또는 포트 사용 여부를 확인하세요.')
             return
         feed=new
-        pair.old.configure(state='disabled')
-        if server:
-            threading.Thread(target=server.serve_forever,args=(.1,),daemon=True).start()
-        password.delete(0,'end')
         target=feed.capture if source.startswith('USB') else feed.network
         threading.Thread(target=target,args=args,daemon=True).start()
-        url=f'http://{ip}:{PORT}/'
-        if server:
-            code.image=photo(qr(url+'#'+feed.key))
-            code.configure(image=code.image)
-            info.configure(text=f'직접 입력   {url}     접속 코드   {feed.key}')
         for item in (start_button,host,index,*entries):
             item.configure(state='disabled')
 
@@ -390,13 +406,17 @@ def main(test=False):
     if test:
         root.withdraw()
         root.update_idletasks()
-        assert len(book.tabs())==3
+        assert len(book.tabs())==4
         assert pair.role.get()=='viewer2'
         assert panel.pack_slaves().index(pair.roles)<panel.pack_slaves().index(view)
-        pair.choices['operator'].invoke()
+        pair.select.current(0)
+        pair.choose()
         assert pair.role.get()=='operator'
         pair.stop()
-        assert pair.role.get()=='viewer2'
+        assert pair.role.get()=='operator'
+        settings.save(devices={'camera':'192.168.1.2'})
+        assert Settings(settings.path).data==settings.data
+        temp.cleanup()
         field.shutdown()
         root.destroy()
         return
@@ -409,8 +429,9 @@ def smoke():
     local=LocalTLS('127.0.0.1',0)
     try:
         endpoint=f'https://127.0.0.1:{local.port}/mobile/v1/enroll'
-        registration=local.pairing('viewer2')
-        req=urllib.request.Request(endpoint,data=b'',headers={'Authorization':'Bearer '+registration.split('|')[2]})
+        from .preferences import account
+        registration=local.pairing('viewer2',account('smoke','test-only'))
+        req=urllib.request.Request(endpoint,data=b'',headers={'X-Chamber-Login':base64.b64encode(b'smoke:test-only').decode(),'Authorization':'Bearer '+registration.split('|')[2]})
         with urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=local.context)).open(req,timeout=5) as reply:
             assert reply.status==200
     finally:

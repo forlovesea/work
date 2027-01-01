@@ -1,4 +1,6 @@
 import asyncio
+import base64
+from windows_client.preferences import account
 import json
 import ssl
 import time
@@ -41,12 +43,20 @@ async def run(local,addr,st):
         states=[]
         cameras=[]
         for user in USERS:
-            raw=local.pairing(user)
+            password='시험암호:1234'+user
+            record=account('id_'+user,password)
+            raw=local.pairing(user,record)
             q=cv2.QRCodeEncoder_create().encode(raw)
             assert len(q)>0
-            _,ip,code,der=raw.split('|')
+            version,ip,code,der,name=raw.split('|')
+            assert version=='CLM7' and name=='id_'+user and password not in raw
             assert der==local.der and ip==local.ip
             auth={'Authorization':'Bearer '+code}
+            assert (await http.post(base+'enroll',headers=auth)).status==401
+            for value in ('wrong:'+password,name+':incorrect'):
+                auth['X-Chamber-Login']=base64.b64encode(value.encode()).decode()
+                assert (await http.post(base+'enroll',headers=auth)).status==401
+            auth['X-Chamber-Login']=base64.b64encode((name+':'+password).encode()).decode()
             response=await http.post(base+'enroll',headers=auth)
             grant=await response.json()
             assert grant['user']==user
@@ -62,6 +72,7 @@ async def run(local,addr,st):
             received=set()
             while len(received)<2:
                 msg=await sock.receive_json()
+                if msg['type']=='state' and msg.get('online') is False and msg.get('data') is None:continue
                 if msg['type']=='state':
                     assert msg['data']['power']['watts']==7.2
                     received.add('state')
@@ -73,9 +84,16 @@ async def run(local,addr,st):
         local.revoke(USERS[-1])
         assert (await http.get(base+'state',headers=auth)).status==401
         assert not st.pending
+        record=account('alice','sample-only')
+        code=local.pairing('operator',record).split('|')[2]
+        trial={'Authorization':'Bearer '+code,'X-Chamber-Login':base64.b64encode(b'wrong:sample-only').decode()}
+        for _ in range(5):
+            assert (await http.post(base+'enroll',headers=trial)).status==401
+        trial['X-Chamber-Login']=base64.b64encode(b'alice:sample-only').decode()
+        assert (await http.post(base+'enroll',headers=trial)).status==401
         for _ in range(12):
             # Reissuing an operator code invalidates its predecessor immediately.
-            prior=local.pairing('operator').split('|')[2]
-            local.pairing('operator')
-            old={'Authorization':'Bearer '+prior}
+            prior=local.pairing('operator',record).split('|')[2]
+            local.pairing('operator',record)
+            old={**trial,'Authorization':'Bearer '+prior}
             assert (await http.post(base+'enroll',headers=old)).status==401

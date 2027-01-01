@@ -1,6 +1,7 @@
 """Temporary webcam viewer for a trusted, isolated private LAN."""
 import base64
 from .field_panel import Panel
+from .pair_ui import PairUI,LocalTLS
 import ipaddress
 import secrets
 import socket
@@ -255,7 +256,7 @@ def photo(image):
 
 def main(test=False):
     root=tk.Tk()
-    root.title('Chamber Leak Monitor · 현장 시험 v0.0.5')
+    root.title('Chamber Leak Monitor · 현장 시험 v0.0.6')
     root.option_add('*Font','{Malgun Gothic} 11')
     book=ttk.Notebook(root)
     book.pack(fill='both',expand=True)
@@ -263,7 +264,7 @@ def main(test=False):
     book.add(panel,text=' C320WS · S25 연결 ')
     field=Panel(book,private,":memory:" if test else None)
     ttk.Label(panel,text='Tapo C320WS   /   같은 공유기 전용',font=('Malgun Gothic',16,'bold')).pack(anchor='w')
-    ttk.Label(panel,text='암호화되지 않은 HTTP 영상입니다. 신뢰하는 사설망에서만 사용하세요.').pack(anchor='w',pady=7)
+    ttk.Label(panel,text='기본 TLS · 신뢰하는 사설망 전용 · 앱에서 등록 QR 스캔').pack(anchor='w',pady=7)
     row=ttk.Frame(panel)
     row.pack(fill='x')
     ttk.Label(row,text='노트북 IPv4').pack(side='left')
@@ -294,14 +295,17 @@ def main(test=False):
     code.pack(side='left')
     info=ttk.Label(panel,text='')
     info.pack(pady=8)
+    pair=PairUI(panel,field,code,info,photo)
     feed=server=None
 
     def stop():
         nonlocal feed,server
         if feed:
             feed.stop.set()
-            server.shutdown()
-            server.server_close()
+            pair.stop()
+            if server:
+                server.shutdown()
+                server.server_close()
             feed=server=None
         for item in (preview,code):
             item.configure(image='')
@@ -334,19 +338,28 @@ def main(test=False):
                 return
         new=Feed()
         try:
-            server=LAN((ip,PORT),handler(new))
-        except OSError:
+            if pair.legacy.get():
+                server=LAN((ip,PORT),handler(new))
+            else:
+                if field.station:
+                    status.configure(text='기존 시험 WSS 연결을 먼저 종료하세요.')
+                    return
+                pair.start(ip)
+        except (OSError,RuntimeError,ValueError):
             status.configure(text='노트북 IPv4 주소 또는 포트 사용 여부를 확인하세요.')
             return
         feed=new
-        threading.Thread(target=server.serve_forever,args=(.1,),daemon=True).start()
+        pair.old.configure(state='disabled')
+        if server:
+            threading.Thread(target=server.serve_forever,args=(.1,),daemon=True).start()
         password.delete(0,'end')
         target=feed.capture if source.startswith('USB') else feed.network
         threading.Thread(target=target,args=args,daemon=True).start()
         url=f'http://{ip}:{PORT}/'
-        code.image=photo(qr(url+'#'+feed.key))
-        code.configure(image=code.image)
-        info.configure(text=f'직접 입력   {url}     접속 코드   {feed.key}')
+        if server:
+            code.image=photo(qr(url+'#'+feed.key))
+            code.configure(image=code.image)
+            info.configure(text=f'직접 입력   {url}     접속 코드   {feed.key}')
         for item in (start_button,host,index,*entries):
             item.configure(state='disabled')
 
@@ -381,6 +394,15 @@ def main(test=False):
 def smoke():
     import urllib.request
     main(test=True)
+    local=LocalTLS('127.0.0.1',0)
+    try:
+        endpoint=f'https://127.0.0.1:{local.port}/mobile/v1/enroll'
+        registration=local.pairing('viewer2')
+        req=urllib.request.Request(endpoint,data=b'',headers={'Authorization':'Bearer '+registration.split('|')[2]})
+        with urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=local.context)).open(req,timeout=5) as reply:
+            assert reply.status==200
+    finally:
+        local.close()
     assert cv.videoio_registry.hasBackend(cv.CAP_FFMPEG)
     assert tapo_url('192.168.0.2','a@b','p:/#','stream2')=='rtsp://a%40b:p%3A%2F%23@192.168.0.2:554/stream2'
     feed=Feed()

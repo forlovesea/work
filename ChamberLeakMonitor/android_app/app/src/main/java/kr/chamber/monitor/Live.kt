@@ -25,7 +25,7 @@ internal val http = OkHttpClient.Builder().followRedirects(false).followSslRedir
 private class Denied : Exception()
 internal fun request(url:String, key:String) = Request.Builder().url(url)
     .header("Authorization","Bearer $key")
-private suspend fun api(base:String, path:String, key:String) = withContext(Dispatchers.IO) {
+private suspend fun api(http:OkHttpClient,base:String, path:String, key:String) = withContext(Dispatchers.IO) {
     val builder=request(base+path,key)
     if(path!="events") builder.post(ByteArray(0).toRequestBody())
     http.newCall(builder.build()).execute().use {
@@ -41,7 +41,16 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     var notifications by remember { mutableStateOf(context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()) }
     val permission=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){notifications=it}
     val vault=remember { SessionVault(context.applicationContext) }
-    val saved=remember { vault.read() }
+    val saved=remember { vault.read()?.takeIf { runCatching { privateClient(it.third) }.isSuccess } }
+    var cert by remember { mutableStateOf(saved?.third ?: "") }
+    val http=remember(cert){runCatching { privateClient(cert) }.getOrNull()}
+    if(http==null){
+        Column(Modifier.safeDrawingPadding().padding(20.dp)){
+            Text("노트북 시험 인증서 만료 또는 오류")
+            Button(onClick={vault.clear();cert=""}){Text("등록 초기화")}
+        }
+        return
+    }
     var host by remember { mutableStateOf(saved?.first?.removePrefix("https://")?.substringBefore("/") ?: "") }
     var code by remember { mutableStateOf("") }
     var active by remember { mutableStateOf(saved!=null) }
@@ -53,6 +62,19 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     var access by remember { mutableStateOf("") }
     var refresh by remember { mutableStateOf(saved?.second ?: "") }
     var base by remember { mutableStateOf(saved?.first ?: "") }
+    val scan=androidx.activity.compose.rememberLauncherForActivityResult(com.journeyapps.barcodescanner.ScanContract()){ result->
+        result.contents?.let { text->
+            runCatching { parsePair(text) }.onSuccess { pair->
+                cert=pair.cert
+                base="https://"+pair.host+"/mobile/v1/"
+                host=pair.host
+                code=pair.code
+                refresh=""
+                access=""
+                active=true
+            }.onFailure { status="등록 QR과 노트북·휴대전화 시간을 확인하세요" }
+        }
+    }
     val scope=rememberCoroutineScope()
     var local by remember { mutableStateOf("") }
     var lastState by remember { mutableLongStateOf(0L) }
@@ -63,18 +85,18 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
             delay(500)
         }
     }
-    LaunchedEffect(active) {
+    LaunchedEffect(active,http) {
         if(!active) return@LaunchedEffect
         var expiry=0L
         while(isActive) {
             try {
                 status="연결 중"
                 if(android.os.SystemClock.elapsedRealtime()>=expiry) {
-                    val grant=if(refresh.isEmpty()) api(base,"enroll",code) else api(base,"refresh",refresh)
+                    val grant=if(refresh.isEmpty()) api(http,base,"enroll",code) else api(http,base,"refresh",refresh)
                     code=""
                     access=grant.getString("access_token")
                     refresh=grant.getString("refresh_token")
-                    vault.save(base,refresh)
+                    vault.save(base,refresh,cert)
                     expiry=android.os.SystemClock.elapsedRealtime()+grant.getLong("expires_in")*1000
                 }
                 val messages=Channel<String>(128)
@@ -86,7 +108,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                     override fun onClosing(ws:WebSocket,code:Int,reason:String) { messages.close() }
                 })
                 try {
-                    val rows=api(base,"events",access).getJSONArray("items")
+                    val rows=api(http,base,"events",access).getJSONArray("items")
                     history=(0 until rows.length()).map { alarm(rows.getJSONObject(it)) }
                     while(isActive && android.os.SystemClock.elapsedRealtime()<expiry) {
                         val msg=withTimeoutOrNull(22000){ messages.receiveCatching().getOrNull() } ?: break
@@ -131,11 +153,17 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     }
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
-        Text("챔버 누수 감시   v0.0.5",style=MaterialTheme.typography.headlineSmall)
+        Text("챔버 누수 감시   v0.0.6",style=MaterialTheme.typography.headlineSmall)
         Text(status)
         if(!notifications) OutlinedButton(onClick={permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}){Text("WSS 누수 알림 허용")}
         Text("알림은 앱의 WSS 연결 유지 중에만 동작합니다.")
         if(!active){
+            Button(onClick={
+                scan.launch(com.journeyapps.barcodescanner.ScanOptions().setDesiredBarcodeFormats("QR_CODE")
+                    .setOrientationLocked(false).setBeepEnabled(false).setPrompt("노트북의 기기 등록 QR을 스캔하세요"))
+            }){Text("노트북 TLS 등록 QR 스캔")}
+            Text("신뢰하는 현장 노트북의 QR만 스캔하세요.")
+            HorizontalDivider()
             Text("현장 시험 · 센서 모의 / P110M 조회",style=MaterialTheme.typography.titleMedium)
             OutlinedTextField(local,{local=it.trim()},label={Text("노트북 사설 IPv4")},singleLine=true)
             OutlinedButton(onClick={
@@ -154,6 +182,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 visualTransformation=PasswordVisualTransformation())
             Button(enabled=code.length>=20,onClick={
                 if(host.matches(Regex("[A-Za-z0-9.-]+(:[0-9]{1,5})?"))){
+                    cert=""
                     base="https://$host/mobile/v1/"
                     active=true
                 } else status="서버 주소 확인 필요"
@@ -175,7 +204,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 if(d.optString("mode")=="simulator") Text("센서 모의 시험 · 펌프 운전 판단 금지")
                 OutlinedButton(onClick={video=!video}){Text(if(video)"영상 닫기" else "시험 영상 보기")}
                 if(video) frame?.let { Image(it.asImageBitmap(),"시험 영상",Modifier.fillMaxWidth()) } ?: Text("영상 대기")
-                Bench(base,access,d,video && frame!=null && age<5000)
+                Bench(http,base,access,d,video && frame!=null && age<5000)
             }
             Button(onClick={
                 vault.clear()
@@ -183,7 +212,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 val url=base
                 active=false; state=null; access=""; refresh=""; code=""; history=emptyList(); video=false
                 status="연결 종료"
-                if(old.isNotEmpty()) scope.launch { runCatching { api(url,"logout",old) } }
+                if(old.isNotEmpty()) scope.launch { runCatching { api(http,url,"logout",old) } }
             }){Text("연결 종료 및 로그아웃")}
             Text("최근 알람",style=MaterialTheme.typography.titleLarge)
             history.forEach { Text(it) }

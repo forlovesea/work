@@ -7,5 +7,6 @@ paho-mqtt
 opencv-python-headless
 fastapi
 uvicorn
+websockets==16.1.1
 httpx
 pyinstaller

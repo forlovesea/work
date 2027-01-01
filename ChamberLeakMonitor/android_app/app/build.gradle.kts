@@ -10,8 +10,8 @@ android {
         applicationId="kr.chamber.monitor"
         minSdk=35
         targetSdk=36
-        versionCode=5
-        versionName="v0.0.5"
+        versionCode=6
+        versionName="v0.0.6"
     }
     buildFeatures { compose=true }
     flavorDimensions+="environment"
@@ -26,6 +26,7 @@ android {
 }
 kotlin { jvmToolchain(17) }
 dependencies {
+    implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
     implementation("androidx.activity:activity-compose:1.10.1")

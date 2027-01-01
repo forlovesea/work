@@ -31,7 +31,7 @@ fun notifyLeak(context: Context,event:JSONObject){
     nm.notify(event.optString("event_id"),31,n)
 }
 
-@Composable fun Bench(base:String,key:String,data:JSONObject,videoReady:Boolean){
+@Composable fun Bench(http:okhttp3.OkHttpClient,base:String,key:String,data:JSONObject,videoReady:Boolean){
     val session=data.getString("session_id")
     var info by remember(key,session){ mutableStateOf<JSONObject?>(null) }
     var reason by remember(session){mutableStateOf("")}

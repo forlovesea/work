@@ -7,10 +7,11 @@ from .core import utc
 
 
 class Station:
-    def __init__(self, host, token):
+    def __init__(self, host, token, context=True):
         if not re.fullmatch(r'[a-zA-Z0-9.-]+(:[0-9]{1,5})?',host) or not token:
             raise ValueError()
         self.url='wss://'+host+'/station/v1/ws/state'
+        self.context=context
         self.token=token
         self.stop=Event()
         self.status='연결 대기'
@@ -52,7 +53,7 @@ class Station:
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as client:
             while not self.stop.is_set():
                 try:
-                    async with client.ws_connect(self.url,headers={'Authorization':'Bearer '+self.token},
+                    async with client.ws_connect(self.url,ssl=self.context,headers={'Authorization':'Bearer '+self.token},
                                                  heartbeat=12,max_msg_size=4096) as ws:
                         self.connected=True
                         last=0

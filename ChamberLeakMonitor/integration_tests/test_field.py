@@ -91,7 +91,7 @@ def test_mismatch():
 def test_interlock():
     db=Incidents(':memory:')
     p=SimpleNamespace(plug=SimpleNamespace(snapshot=lambda:{'output':'OFF'}),
-                      events=db,pending=None,test=SimpleNamespace(get=lambda:True))
+                      events=db,pending=None,armed_until=time.monotonic()+600,test=SimpleNamespace(get=lambda:True))
     assert not Panel.ready(p,'ON')
     for i in range(2):db.request(i,'DRY',0)
     db.tick(3)

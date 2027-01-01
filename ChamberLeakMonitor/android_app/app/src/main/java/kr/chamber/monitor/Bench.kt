@@ -58,7 +58,7 @@ fun notifyLeak(context: Context,event:JSONObject){
                     }
                 }}
             }catch(e:CancellationException){throw e}catch(e:Exception){null}
-            delay(2500)
+            delay(1000)
         }
     }
     val snapshot=info
@@ -69,29 +69,41 @@ fun notifyLeak(context: Context,event:JSONObject){
     val last=snapshot?.optJSONObject("last")
     val state=last?.optString("state")
     if(last!=null) Text("최근 시험 요청  "+last.optString("desired")+" · "+state)
+    val gates=snapshot?.optJSONObject("blocks")
+    val common=gates?.optString("common").orEmpty()
+    val onLock=gates?.optString("on").orEmpty()
+    val sameSession=snapshot?.optString("session_id",session)==session
     val block=when{
         session.isEmpty() -> "현장 장치 오프라인 · Windows TLS 시작 및 WSS 상태를 확인하세요."
         snapshot==null || user.isEmpty() -> error
-        else -> controlBlock(user,snapshot.optBoolean("enabled"),videoReady,
-            sending || state=="PENDING" || state=="SENT",reason,fresh,
+        !sameSession -> "현장 세션 갱신 중"
+        user=="operator" && common.isNotBlank() -> "Windows 확인 · "+common
+        else -> controlBlock(user,snapshot.optBoolean("can_off",snapshot.optBoolean("enabled")),videoReady,
+            sending || state=="PENDING" || state=="SENT",null,fresh,
             data?.optJSONObject("power")?.optString("output").orEmpty())
     }
     val ready=block==null
     val dry=listOf("S1","S2").all { data?.optJSONObject("sensors")?.optJSONObject(it)?.optString("state")=="DRY" }
-    Text(block ?: "요청 가능 · Windows에서 10초 내 직접 승인하세요.")
-    if(user=="operator" && !dry) Text("ON 잠금 · S1과 S2 모두 DRY여야 합니다.")
-    if(user=="operator") OutlinedTextField(reason,{reason=it.take(100)},singleLine=true,label={Text("전환 사유")})
+    val onReady=dry && onLock.isBlank() && (snapshot?.optBoolean("can_on",true)==true)
+    Text(block ?: "버튼을 눌러 사유 입력 후 요청 · Windows에서 10초 안에 승인")
+    if(user=="operator" && !videoReady) Text("시험 영상 보기를 눌러 실제 영상을 확인하세요.")
+    if(user=="operator" && onLock.isNotBlank()) Text("ON 잠금 · "+onLock)
+    if(user=="operator" && !dry && onLock.isBlank()) Text("ON 잠금 · S1과 S2 모두 DRY여야 합니다.")
+
     Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
         for(action in listOf("OFF","ON")){
-            Button(enabled=ready && reason.isNotBlank() && (action=="OFF" || dry),onClick={target=action}){Text("시험 $action 요청")}
+            Button(enabled=ready && (action=="OFF" || onReady),onClick={reason="";target=action}){Text("시험 $action 요청")}
         }
     }
     if(feedback.isNotEmpty()) Text(feedback)
     if(target!="" && ready){
         AlertDialog(onDismissRequest={target=""},title={Text("실제 P110M $target 요청")},
-            text={Text("펌프가 분리된 시험 부하만 허용합니다. Windows에서 10초 안에 승인해야 합니다.")},
+            text={Column{
+                Text("펌프가 분리된 시험 부하만 허용합니다. Windows에서 10초 안에 승인해야 합니다.")
+                OutlinedTextField(reason,{reason=it.take(100)},singleLine=true,label={Text("전환 사유 (필수)")})
+            }},
             dismissButton={TextButton(onClick={target=""}){Text("취소")}},
-            confirmButton={TextButton(enabled=ready && (target=="OFF" || dry),onClick={
+            confirmButton={TextButton(enabled=ready && reason.isNotBlank() && (target=="OFF" || onReady),onClick={
                 val desired=target
                 val body=JSONObject().put("desired",desired).put("session_id",session)
                     .put("confirmed",true).put("reason",reason.trim()).toString()

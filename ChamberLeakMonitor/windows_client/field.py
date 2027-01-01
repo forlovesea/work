@@ -96,7 +96,7 @@ def check_model(device):
         raise ValueError('model')
 
 
-async def bench_once(device,target,allowed):
+async def bench_once(device,target,allowed,record=None):
     if target not in ('ON','OFF') or not allowed():
         return 'REJECTED'
     initial=await read(device)
@@ -107,6 +107,7 @@ async def bench_once(device,target,allowed):
         # python-kasa 0.7.7 SmartDevice.set_state defaults to three retries.
         await device.protocol.query({'set_device_info':{'device_on':target=='ON'}},retry_count=0)
     result=await read(device)
+    if record is not None:record(*result)
     if result[0]=='UNKNOWN':
         return 'UNKNOWN'
     return 'SUCCEEDED' if result[0]==target else 'FAILED'
@@ -152,10 +153,10 @@ class Plug:
                         def allowed():
                             return self.permit.is_set() and not self.stop.is_set() and time.monotonic()<expires
                         try:
-                            result=await asyncio.wait_for(bench_once(device,target,allowed),expires-time.monotonic())
+                            result=await asyncio.wait_for(bench_once(device,target,allowed,self.record),expires-time.monotonic())
                         except Exception:
                             result='UNKNOWN'
-                    self.record('UNKNOWN',None,'UNAVAILABLE')
+                    if result!='SUCCEEDED':self.record('UNKNOWN',None,'UNAVAILABLE')
                     self.results.put((key,result))
                     deadline=0
                 if time.monotonic()<deadline:

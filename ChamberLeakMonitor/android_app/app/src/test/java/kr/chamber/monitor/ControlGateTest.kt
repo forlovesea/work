@@ -8,6 +8,11 @@ class ControlGateTest {
         for(user in listOf("","viewer2","viewer3","viewer4","viewer5"))
             assertNotNull(controlBlock(user,true,true,false,"test",true,"ON"))
     }
+    @Test fun openDialogBeforeReason(){
+        assertNull(controlBlock("operator",true,true,false,null,true,"OFF"))
+        assertNotNull(controlBlock("operator",true,true,false," ",true,"OFF"))
+        assertNotNull(controlBlock("operator",false,true,false,null,true,"OFF"))
+    }
     @Test fun operatorRequiresAllConditions(){
         for(bits in 0..63){
             fun flag(i:Int) = (bits and (1 shl i))!=0

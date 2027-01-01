@@ -10,8 +10,8 @@ android {
         applicationId="kr.chamber.monitor"
         minSdk=35
         targetSdk=36
-        versionCode=8
-        versionName="v0.0.8"
+        versionCode=9
+        versionName="v0.0.9"
     }
     buildFeatures { compose=true }
     flavorDimensions+="environment"

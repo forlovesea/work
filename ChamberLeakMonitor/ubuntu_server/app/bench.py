@@ -20,6 +20,7 @@ class Bench:
         self.app=app
         self.history=deque(maxlen=300)
         self.orders={}
+        self.blocks={}
         self.pending=None
         self.enabled=False
 
@@ -27,7 +28,9 @@ class Bench:
         async def info(authorization:str=Header('')):
             user=app.state.mobile.identify(authorization)
             self.expire()
+            sid=relay.state['session_id'] if relay.state else None
             return dict(user=user,enabled=self.enabled and relay.online(),samples=list(self.history),
+                        blocks=self.blocks,session_id=sid,can_on=self.safe(sid,'ON'),can_off=self.safe(sid,'OFF'),
                         last=list(self.orders.values())[-1] if self.orders and user=='operator' else None)
 
         @app.post('/mobile/v1/bench',status_code=202)
@@ -55,7 +58,8 @@ class Bench:
 
     def safe(self,sid,target):
         d=self.relay.state
-        return bool(self.enabled and self.relay.online() and d and d['session_id']==sid
+        return bool(not self.blocks.get('common') and (target!='ON' or not self.blocks.get('on'))
+            and self.enabled and self.relay.online() and d and d['session_id']==sid
             and time.time()-epoch(d['ts'])<6 and d['power']['quality']=='VALID'
             and d['power']['output'] in ('ON','OFF') and d['camera']['state']=='ONLINE'
             and (target=='OFF' or (d['sensor_link']=='ONLINE' and
@@ -76,6 +80,8 @@ class Bench:
         p=d['power']
         if not self.history or self.history[-1][1:]!=[p['meter_observed_at'],p['watts'],p['meter_quality']]:
             self.history.append([d['ts'],p['meter_observed_at'],p['watts'],p['meter_quality']])
+        blocks=msg.get('blocks',{})
+        self.blocks={k:blocks[k][:180] for k in ('common','on') if isinstance(blocks,dict) and isinstance(blocks.get(k),str)}
         self.enabled=msg.get('bench') is True
         self.expire()
         c=self.pending

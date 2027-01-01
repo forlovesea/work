@@ -20,10 +20,10 @@ def test_bench(tmp_path):
             s['session_id']=uid()
             s['mode']='simulator'
             s['state_seq']=0
-            def send(enable=True,result=None):
+            def send(enable=True,result=None,blocks=None):
                 s['state_seq']+=1
                 s['ts']=s['power']['meter_observed_at']=utc()
-                ws.send_json(dict(status=s,events=[],bench=enable,result=result))
+                ws.send_json(dict(status=s,events=[],bench=enable,result=result,blocks=blocks or {}))
                 return ws.receive_json().get('command')
             body=dict(desired='OFF',reason='speaker test',confirmed=True,session_id=s['session_id'])
             def order(i=0):
@@ -36,6 +36,13 @@ def test_bench(tmp_path):
                 assert c.get(url,headers=auth[i]).json()['samples']
             body['desired']='ON'
             assert order().status_code==409
+            for item in s['sensors'].values():item['state']='DRY'
+            send(blocks={'on':'alarm'})
+            status=c.get(url,headers=auth[0]).json()
+            assert status['can_off'] and not status['can_on']
+            assert order().status_code==409
+            send()
+            assert c.get(url,headers=auth[0]).json()['can_on']
             body['desired']='OFF'
             response=order()
             assert response.status_code==202

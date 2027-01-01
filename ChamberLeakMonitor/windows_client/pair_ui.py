@@ -69,6 +69,7 @@ class PairUI:
         if not self.local:return
         self.hide()
         self.field.allow.set(False)
+        self.field.test.set(False)
         self.field.disarm()
         self.field.station.stop.set()
         self.field.station=None

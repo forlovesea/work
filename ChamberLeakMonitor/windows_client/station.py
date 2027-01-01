@@ -22,6 +22,7 @@ class Station:
         self.sid=str(uuid.uuid4())
         self.seq=0
         self.bench=False
+        self.blockers={}
         self.incoming=queue.Queue(1)
         self.result=None
         self.connected=False
@@ -66,7 +67,7 @@ class Station:
                                 continue
                             state,frame=pair
                             report=self.result
-                            await ws.send_json(dict(status=state,events=events,bench=self.bench,result=report))
+                            await ws.send_json(dict(status=state,events=events,bench=self.bench,result=report,blocks=self.blockers))
                             result=await ws.receive_json(timeout=6)
                             if result['seq']!=state['state_seq']:raise ValueError()
                             if self.result is report:self.result=None

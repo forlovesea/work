@@ -53,8 +53,11 @@ class Panel:
         self.detail=ttk.Label(row())
         self.detail.pack(side='left')
         r=row()
+        self.armed_until=0
         self.test=tk.BooleanVar(value=False)
-        ttk.Checkbutton(r,text='승인된 비모터 시험 부하만 연결함',variable=self.test,command=self.disarm).pack(side='left')
+        ttk.Checkbutton(r,text='비모터 시험 부하 확인 (10분)',variable=self.test,command=self.arm).pack(side='left')
+        self.allow=tk.BooleanVar(value=False)
+        ttk.Checkbutton(r,text='원격 요청 수신',variable=self.allow).pack(side='left')
         self.on=button(r,'시험 ON',lambda:self.command('ON'))
         self.off=button(r,'시험 OFF',lambda:self.command('OFF'))
         self.result=ttk.Label(r,text='읽기 전용')
@@ -64,6 +67,9 @@ class Panel:
             ttk.Label(r,text=f'가상 S{i+1}').pack(side='left')
             for state in ['DRY','WET','UNKNOWN']:
                 button(r,state,lambda n=i,v=state:self.sensor(n,v))
+        button(r,'둘 다 DRY',lambda:[self.sensor(i,'DRY') for i in range(2)])
+        self.gates=ttk.Label(row(),wraplength=775,justify='left')
+        self.gates.pack(side='left')
         self.banner=ttk.Label(row(),text='센서 미확인')
         self.banner.pack(side='left')
         self.list=tk.Listbox(page,height=4,exportselection=False)
@@ -78,8 +84,6 @@ class Panel:
         self.host=entry(r,'시험 WSS 주소:포트',width=22)
         self.token=entry(r,'station 토큰',True)
         self.ws=button(r,'WSS 연결',self.link)
-        self.allow=tk.BooleanVar(value=False)
-        ttk.Checkbutton(r,text='원격 요청 수신',variable=self.allow).pack(side='left')
         graph=ttk.Frame(book,padding=14)
         book.add(graph,text=' 전력 이력 ')
         ttk.Label(graph,text='최근 300개 측정 · 약 10분 · 단위 W · 누락 구간은 선을 잇지 않음').pack()
@@ -137,11 +141,21 @@ class Panel:
         if value!='DRY':
             self.disarm()
 
+    def arm(self):
+        self.disarm()
+        self.armed_until=time.monotonic()+600 if self.test.get() else 0
+
     def action(self,close):
         idx=self.list.curselection()
-        if idx:
-            key=self.keys[idx[0]]
-            (self.events.close if close else self.events.acknowledge)(key)
+        if not idx:
+            self.result.configure(text='경보를 먼저 선택하세요')
+            return
+        key=self.keys[idx[0]]
+        (self.events.close if close else self.events.acknowledge)(key)
+        if close and any(row[0]==key for row in self.events.open()):
+            self.result.configure(text='DRY 복구와 경보 확인 필요')
+        else:
+            self.result.configure(text='경보 종료됨' if close else '경보 확인됨')
 
     def disarm(self):
         if self.plug:self.plug.permit.clear()
@@ -149,6 +163,7 @@ class Panel:
     def toggle(self):
         if self.pending or self.busy:return
         self.test.set(False)
+        self.allow.set(False)
         if self.plug:
             self.disarm()
             self.plug.stop.set()
@@ -168,7 +183,7 @@ class Panel:
             box.configure(state='disabled' if self.plug else 'normal')
 
     def ready(self,target):
-        if not self.plug or not self.test.get() or self.pending or self.plug.snapshot()['output']=='UNKNOWN':
+        if not self.plug or not self.test.get() or time.monotonic()>=self.armed_until or self.pending or self.plug.snapshot()['output']=='UNKNOWN':
             return False
         return target=='OFF' or (self.events.state==self.events.inputs==['DRY','DRY'] and not self.events.open())
 
@@ -192,7 +207,7 @@ class Panel:
             self.pending=key
             self.remote=self.station if remote else None
             self.plug.permit.set()
-            self.plug.commands.put_nowait((key,target,expires))
+            self.plug.commands.put_nowait((key,target,min(expires,self.armed_until)))
             self.result.configure(text=target+' PENDING')
         finally:
             self.busy=False
@@ -218,9 +233,12 @@ class Panel:
         labels=[f'#{k} {s}  {ts}   '+('RECOVERED' if rec else 'OPEN')+('_ACKED' if ack else '_UNACKED')
                 for k,s,ts,ack,rec in rows]
         if tuple(labels)!=self.list.get(0,'end'):
+            idx=self.list.curselection()
+            selected=self.keys[idx[0]] if idx else None
             self.keys=[row[0] for row in rows]
             self.list.delete(0,'end')
             for label in labels:self.list.insert('end',label)
+            if selected in self.keys:self.list.selection_set(self.keys.index(selected))
         if self.plug and not self.plug.results.empty():
             key,result=self.plug.results.get_nowait()
             self.events.finish(key,result)
@@ -228,7 +246,7 @@ class Panel:
                 self.remote.result=dict(command_id=key,state=result)
                 self.remote=None
             self.pending=None
-            self.test.set(False)
+            if result!='SUCCEEDED':self.test.set(False)
             self.disarm()
             self.result.configure(text=result)
         p=self.plug.snapshot() if self.plug else EMPTY
@@ -237,7 +255,7 @@ class Panel:
             self.samples=self.events.recent()
             self.last_sample=now
             self.draw()
-        if p['output']=='UNKNOWN':
+        if p['output']=='UNKNOWN' or now>=self.armed_until:
             self.test.set(False)
             self.disarm()
         for b,t in ((self.on,'ON'),(self.off,'OFF')):
@@ -249,11 +267,27 @@ class Panel:
         self.banner.configure(text=f'모의 S1 {s[0]}    S2 {s[1]}    미종료 {len(rows)}건   /   ON은 양쪽 DRY 및 경보 종료 후 가능',
                               foreground='#b3261e' if rows or 'WET' in s else '#164e63')
         frame=feed.current() if feed else None
+        common=[]
+        if not self.plug:common.append('P110M 조회 시작')
+        elif p['output']=='UNKNOWN':common.append('플러그 출력 확인 대기')
+        if not self.test.get():common.append('비모터 시험 부하 확인 체크')
+        if self.pending or self.busy:common.append('명령 처리 중')
+        on=[]
+        if self.events.inputs!=['DRY','DRY']:on.append('모의 입력을 확인하고 둘 다 DRY 선택')
+        elif s!=['DRY','DRY']:on.append('DRY 복구 3초 대기')
+        if rows:on.append(f'경보 {len(rows)}건 선택 → 확인 → 복구 건 종료')
+        remote=common.copy()
+        if not self.allow.get():remote.append('원격 요청 수신 체크')
+        if not frame:remote.append('첫 탭에서 영상 연결')
+        if not self.station or not self.station.connected:remote.append('TLS 연결 대기')
+        local=' · '.join(common) or f'시험 부하 확인 유효 {max(0,int(self.armed_until-now))}초'
+        self.gates.configure(text=local+'  /  ON '+(' · '.join(on) or '센서 조건 충족')+'\n원격  '+(' · '.join(remote) or '요청 수신 가능'))
         if feed:
             feed.telemetry=(now,json.dumps(dict(sensors=s,power=p,alarms=labels[:20],count=len(rows),samples=[x[1] for x in self.samples[-90:]])).encode())
         if self.station:
             st=self.station
-            st.bench=bool(self.allow.get() and self.ready('OFF') and frame and not self.busy)
+            st.blockers={'common':' · '.join(remote),'on':' · '.join(on)}
+            st.bench=not remote and self.ready('OFF')
             if not self.busy and not st.incoming.empty():
                 cmd=st.incoming.get_nowait()
                 self.banner.after_idle(self.receive,st,cmd)

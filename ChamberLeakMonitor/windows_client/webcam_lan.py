@@ -256,7 +256,7 @@ def photo(image):
 
 def main(test=False):
     root=tk.Tk()
-    root.title('Chamber Leak Monitor · 현장 시험 v0.0.6')
+    root.title('Chamber Leak Monitor · 현장 시험 v0.0.7')
     root.option_add('*Font','{Malgun Gothic} 11')
     book=ttk.Notebook(root)
     book.pack(fill='both',expand=True)
@@ -285,7 +285,7 @@ def main(test=False):
         box.pack(side='left',padx=5)
         entries.append(box)
     camera,user,password=entries
-    status=ttk.Label(panel,text='시작 후 휴대전화 카메라로 QR 코드를 스캔하세요.')
+    status=ttk.Label(panel,text='시작 → 권한 선택 → QR 발급 → S25 앱에서 스캔 · viewer2~5는 조회 전용')
     status.pack(pady=10)
     view=ttk.Frame(panel)
     view.pack()
@@ -296,6 +296,8 @@ def main(test=False):
     info=ttk.Label(panel,text='')
     info.pack(pady=8)
     pair=PairUI(panel,field,code,info,photo)
+    pair.roles.pack_configure(before=view)
+    pair.bar.pack_configure(before=view)
     feed=server=None
 
     def stop():
@@ -385,6 +387,12 @@ def main(test=False):
         root.withdraw()
         root.update_idletasks()
         assert len(book.tabs())==3
+        assert pair.role.get()=='viewer2'
+        assert panel.pack_slaves().index(pair.roles)<panel.pack_slaves().index(view)
+        pair.choices['operator'].invoke()
+        assert pair.role.get()=='operator'
+        pair.stop()
+        assert pair.role.get()=='viewer2'
         field.shutdown()
         root.destroy()
         return

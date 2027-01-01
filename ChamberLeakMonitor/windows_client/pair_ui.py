@@ -10,17 +10,25 @@ class PairUI:
     def __init__(self,panel,field,code,info,photo):
         self.field,self.code,self.info,self.photo=field,code,info,photo
         self.local=self.timer=None
+        roles=ttk.Frame(panel)
+        roles.pack(fill='x',pady=5)
+        ttk.Label(roles,text='휴대전화 등록 권한').pack(side='left')
+        self.role=tk.StringVar(master=roles,value='viewer2')
+        self.choices={}
+        for user in USERS:
+            label='operator (제어 요청)' if user=='operator' else user
+            choice=ttk.Radiobutton(roles,text=label,variable=self.role,value=user,command=self.hide)
+            choice.pack(side='left',padx=5)
+            self.choices[user]=choice
         bar=ttk.Frame(panel)
         bar.pack(fill='x')
         self.legacy=tk.BooleanVar(value=False)
         self.old=ttk.Checkbutton(bar,text='기존 HTTP (비암호화)',variable=self.legacy)
-        self.old.pack(side='left')
-        self.role=ttk.Combobox(bar,values=list(USERS),state='readonly',width=12)
-        self.role.current(1)
-        self.role.pack(side='left',padx=5)
-        self.role.bind('<<ComboboxSelected>>',self.hide)
+        self.old.pack(side='right')
         for name,fn in [('QR 발급',self.register),('QR 숨기기',self.hide),('등록 취소',self.revoke)]:
             ttk.Button(bar,text=name,command=fn).pack(side='left',padx=2)
+        self.roles=roles
+        self.bar=bar
 
     def hide(self,event=None):
         if not self.local:return
@@ -57,6 +65,7 @@ class PairUI:
 
     def stop(self):
         self.old.configure(state='normal')
+        self.role.set('viewer2')
         if not self.local:return
         self.hide()
         self.field.allow.set(False)

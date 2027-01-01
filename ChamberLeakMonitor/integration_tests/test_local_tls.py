@@ -73,3 +73,9 @@ async def run(local,addr,st):
         local.revoke(USERS[-1])
         assert (await http.get(base+'state',headers=auth)).status==401
         assert not st.pending
+        for _ in range(12):
+            # Reissuing an operator code invalidates its predecessor immediately.
+            prior=local.pairing('operator').split('|')[2]
+            local.pairing('operator')
+            old={'Authorization':'Bearer '+prior}
+            assert (await http.post(base+'enroll',headers=old)).status==401

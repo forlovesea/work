@@ -93,13 +93,22 @@ class LocalTLS:
             raise
 
     def serve(self):
-        asyncio.run(self.server.serve(sockets=[self.socket]))
+        async def run():
+            self.loop=asyncio.get_running_loop()
+            await self.server.serve(sockets=[self.socket])
+        asyncio.run(run())
+
+    def _issue(self,user,revoke=False):
+        # Serialize replacement with the relay's synchronous registration reads.
+        async def update():
+            return issue(self.phones,user,revoke)
+        return asyncio.run_coroutine_threadsafe(update(),self.loop).result(timeout=3)
 
     def pairing(self,user):
-        return '|'.join(('CLM6',self.ip,issue(self.phones,user),self.der))
+        return '|'.join(('CLM6',self.ip,self._issue(user),self.der))
 
     def revoke(self,user):
-        issue(self.phones,user,True)
+        self._issue(user,True)
 
     def close(self):
         self.server.should_exit=True

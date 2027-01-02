@@ -72,7 +72,7 @@ class Bench:
         if hasattr(self.app.state,'manual'):
             return bool(not self.blocks.get('common') and self.enabled and self.relay.online()
                         and d and d['session_id']==sid and time.time()-epoch(d['ts'])<6
-                        and d['power']['quality']=='VALID' and d['power']['output'] in ('ON','OFF'))
+                        and d['power']['quality']=='VALID' and (d['power']['output'],target) in (('ON','OFF'),('OFF','ON')))
         return bool(not self.blocks.get('common') and (target!='ON' or not self.blocks.get('on'))
             and self.enabled and self.relay.online() and d and d['session_id']==sid
             and time.time()-epoch(d['ts'])<6 and d['power']['quality']=='VALID'

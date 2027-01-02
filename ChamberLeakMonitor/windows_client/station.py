@@ -10,6 +10,9 @@ class Station:
     def __init__(self, host, token, context=True):
         if not re.fullmatch(r'[a-zA-Z0-9.-]+(:[0-9]{1,5})?',host) or not token:
             raise ValueError()
+        self.host=host
+        self.invites=queue.Queue(1)
+        self.invite_ready=False
         self.url='wss://'+host+'/station/v1/ws/state'
         self.context=context
         self.token=token
@@ -67,9 +70,19 @@ class Station:
                                 continue
                             state,frame=pair
                             report=self.result
-                            await ws.send_json(dict(status=state,events=events,bench=self.bench,result=report,blocks=self.blockers))
+                            packet=dict(status=state,events=events,bench=self.bench,result=report,blocks=self.blockers)
+                            request=None
+                            if self.invite_ready and not self.invites.empty():
+                                role,expiry,reply=self.invites.get_nowait()
+                                if time.monotonic()<expiry:
+                                    request=reply
+                                    packet['invite']=role
+                            await ws.send_json(packet)
                             result=await ws.receive_json(timeout=6)
                             if result['seq']!=state['state_seq']:raise ValueError()
+                            self.invite_ready=bool(result.get('invite_generation'))
+                            if self.invite_ready:self.shared_generation=result['invite_generation']
+                            if request is not None:request.put(result.get('code'))
                             if self.result is report:self.result=None
                             if 'command' in result and self.bench and not self.incoming.full():
                                 self.incoming.put_nowait(result['command'])
@@ -79,6 +92,7 @@ class Station:
                             if frame and result['video']:await ws.send_bytes(frame)
                             self.status=f'WSS 수신 확인 · {last}'
                 except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,KeyError,OSError):
+                    self.invite_ready=False
                     self.connected=False
                     self.status='연결 끊김 · 서버 주소, 인증서 및 station 토큰 확인 · 재시도 중'
                     await asyncio.sleep(3)

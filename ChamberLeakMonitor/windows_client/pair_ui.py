@@ -31,8 +31,10 @@ class PairUI:
         ttk.Button(roles,text='공용 QR',command=self.show_public).pack(side='left')
         bar=ttk.Frame(panel)
         bar.pack(fill='x')
+        self.lan_actions=ttk.Frame(bar)
+        self.lan_actions.pack(side='left')
         for name,fn in [('QR 발급',self.register),('QR 숨기기',self.hide),('등록 취소',self.revoke)]:
-            ttk.Button(bar,text=name,command=fn).pack(side='left',padx=2)
+            ttk.Button(self.lan_actions,text=name,command=fn).pack(side='left',padx=2)
         self.roles=roles
         self.bar=bar
 
@@ -90,11 +92,16 @@ class PairUI:
             box.pack(anchor='w')
             boxes.append(box)
         name,pw,again=boxes
+        ttk.Label(page,text='이메일 · 주소만 변경할 때 암호는 비워 두세요').pack(anchor='w')
+        email=ttk.Entry(page,width=40)
+        email.pack(anchor='w')
         def load(event=None):
             i=max(0,slot.current())
             slot['values']=self.select['values']
             slot.current(i)
             for b in boxes:b.delete(0,'end')
+            email.delete(0,'end')
+            email.insert(0,self.settings.data['accounts'].get(USERS[i],{}).get('email',''))
             name.insert(0,self.settings.data['accounts'].get(USERS[i],{}).get('name',''))
         slot.bind('<<ComboboxSelected>>',load)
         load()
@@ -107,7 +114,7 @@ class PairUI:
                     if self.local:
                         self.local.revoke(user)
                         self.hide()
-                self.settings.update(user,None if delete else name.get().strip(),pw.get(),invalidate)
+                self.settings.update(user,None if delete else name.get().strip(),pw.get(),invalidate,email.get().strip())
             except ValueError as exc:
                 return messagebox.showerror('등록 확인',str(exc))
             except (OSError,RuntimeError):
@@ -115,12 +122,12 @@ class PairUI:
             self.role.set(user)
             self.sync()
             load()
-            messagebox.showinfo('앱 사용자','삭제 완료' if delete else '저장 완료 · 첫 탭에서 시작 후 이 ID의 QR을 발급하세요.')
+            messagebox.showinfo('앱 사용자','삭제 완료' if delete else '저장 완료 · Ubuntu는 등록 코드 탭, 현장 TLS는 첫 탭에서 발급하세요.')
         bar=ttk.Frame(page)
         bar.pack(anchor='w',pady=16)
         ttk.Button(bar,text='등록 / 변경 저장',style='Sea.TButton',command=change).pack(side='left')
         ttk.Button(bar,text='사용자 삭제',command=lambda:change(True)).pack(side='left',padx=8)
-        ttk.Button(bar,text='이 ID로 QR 발급',command=lambda:(self.role.set(USERS[slot.current()]),self.sync(),book.select(0),self.register())).pack(side='left')
+        ttk.Button(bar,text='현장 TLS QR 발급',command=lambda:(self.role.set(USERS[slot.current()]),self.sync(),book.select(0),self.register())).pack(side='left')
 
     def hide(self,event=None):
         if not self.local:return
@@ -166,7 +173,6 @@ class PairUI:
         self.sync()
         if not self.local:return
         self.hide()
-        self.field.test.set(False)
         self.field.disarm()
         self.field.station.stop.set()
         self.field.station=None

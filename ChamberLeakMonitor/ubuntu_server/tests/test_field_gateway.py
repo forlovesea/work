@@ -63,6 +63,7 @@ def test_five_field_phones(tmp_path):
             assert post(users[0]).status_code==202
             cmd=report()
             assert cmd['desired']==target and cmd['actor']=='operator'
+            d['power']['output']=target
             assert not report(result=dict(command_id=cmd['command_id'],state='SUCCEEDED'))
         assert c.get('/field-health').json()['online']
     with TestClient(gateway(tmp_path)) as c:
@@ -72,3 +73,24 @@ def test_five_field_phones(tmp_path):
         assert [x['desired'] for x in rows]==['ON','OFF']
         assert all(x['result']=='SUCCEEDED' for x in rows)
         assert c.get('/mobile/v1/journal',headers=users[1]).status_code==403
+
+
+def test_invitation_once(tmp_path):
+    initialize(tmp_path)
+    def auth(key):return {'Authorization':'Bearer '+key}
+    with TestClient(gateway(tmp_path)) as c, c.websocket_connect('/station/v1/ws/state',
+            headers=auth((tmp_path/'station.key').read_text())) as ws:
+        d=fixture('status')
+        d.update(mode='simulator',session_id=uid(),state_seq=0)
+        grants=[]
+        for role in ['guest','guest',*USERS]:
+            d['state_seq']+=1
+            d['ts']=d['power']['meter_observed_at']=utc()
+            ws.send_json(dict(status=d,bench=True,events=[],invite=role))
+            reply=ws.receive_json()
+            assert reply['invite_generation'] and len(reply['code'])==32
+            def enroll():return c.post('/mobile/v1/enroll',headers=auth(reply['code']))
+            grant=enroll().json()
+            assert grant['user']==role and enroll().status_code==401
+            grants.append(auth(grant['access_token']))
+        for header in grants:assert c.get('/mobile/v1/state',headers=header).status_code==200

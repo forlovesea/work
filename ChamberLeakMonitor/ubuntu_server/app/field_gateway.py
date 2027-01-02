@@ -8,6 +8,7 @@ from pathlib import Path
 
 from fastapi import HTTPException
 from . import journal
+from .guest import Invitations
 from .lab import laboratory
 from .mobile import issue, USERS
 
@@ -45,6 +46,14 @@ def gateway(folder):
     path=folder/'journal.sqlite'
     app.state.field_audit=Audit(path)
     journal.mount(app,path,{'operator':'operator'})
+    guests=Invitations()
+    def invite(role):
+        if role=='guest':
+            app.state.mobile.guests=guests
+            return guests.issue()
+        return issue(folder/'phones',role)
+    app.state.invite=invite
+    app.state.invite_generation=guests.generation
 
     @app.get('/field-health')
     async def health():

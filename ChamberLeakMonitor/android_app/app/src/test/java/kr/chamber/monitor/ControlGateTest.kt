@@ -4,6 +4,15 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class ControlGateTest {
+    @Test fun relayPairAndDirection(){
+        val code="A".repeat(32)
+        val line="CLMR1|example.org:11443|$code|guest"
+        assertEquals(Pairing("example.org:11443",code,"",""),parsePair(line))
+        for(bad in listOf("a@b","host:65536","host/path","host:0"))
+            assertTrue(runCatching{parsePair(line.replace("example.org:11443",bad))}.isFailure)
+        for(now in listOf("ON","OFF","UNKNOWN")) for(action in listOf("ON","OFF"))
+            assertEquals(now!="UNKNOWN" && now!=action,oppositePower(now,action))
+    }
     @Test fun blockedWhenNotOperator(){
         for(user in listOf("","viewer2","viewer3","viewer4","viewer5"))
             assertNotNull(controlBlock(user,true,true,false,"test",true,"ON"))

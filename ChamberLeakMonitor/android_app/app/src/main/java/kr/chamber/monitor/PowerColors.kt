@@ -28,7 +28,7 @@ internal fun powerColors(output:String)=when(output){
     val p=powerColors(output)
     Row(verticalAlignment=Alignment.CenterVertically,horizontalArrangement=Arrangement.spacedBy(12.dp)){
         Surface(color=p.fill,contentColor=p.ink,shape=RoundedCornerShape(10.dp)){
-            Text(if(output=="ON" || output=="OFF") "출력 $output" else "출력 미확인",
+            Text(if(output=="ON" || output=="OFF") "전원 $output" else "전원 미확인",
                 modifier=Modifier.padding(horizontal=14.dp,vertical=7.dp),fontWeight=FontWeight.Bold)
         }
         Text(details)

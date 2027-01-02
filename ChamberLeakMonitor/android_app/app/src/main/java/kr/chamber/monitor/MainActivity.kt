@@ -61,7 +61,7 @@ class MainActivity : ComponentActivity() {
                 }) { Text(v) }
             }
         }
-        Text("계측 시험")
+        Text("계측 전원")
         for(v in listOf("45.2","0.0","UNAVAILABLE","UNSUPPORTED")) {
             OutlinedButton(onClick={
                 if(v.toDoubleOrNull()!=null) {
@@ -77,7 +77,7 @@ class MainActivity : ComponentActivity() {
         Text("모의 이력\n$history")
     }
     var reviewing by remember(requested){mutableStateOf(false)}
-    if(requested!="") AlertDialog(onDismissRequest={requested=""},title={Text("모의 출력 $requested")},
+    if(requested!="") AlertDialog(onDismissRequest={requested=""},title={Text("모의 전원 $requested")},
         text={if(reviewing) Text("모의 전원을 끄시겠습니까?") else OutlinedTextField(value=reason,onValueChange={reason=it},label={Text("제어 사유")})},
         confirmButton={Button(colors=powerButtonColors(requested),enabled=reason.isNotBlank() && (requested=="OFF" || dry),onClick={
             if(needsOffCheck(requested,reviewing)){reviewing=true;return@Button}

@@ -144,8 +144,8 @@ class Feed:
                             continue
                         last=now
                         h,w=image.shape[:2]
-                        if w>960:
-                            image=cv.resize(image,(960,round(h*960/w)))
+                        if w>1280:
+                            image=cv.resize(image,(1280,round(h*1280/w)))
                         ok,jpg=encode_frame(image)
                         if ok:
                             self.frame=(now,jpg.tobytes(),image)
@@ -176,8 +176,8 @@ class Feed:
                     if not ok:
                         break
                     h,w = image.shape[:2]
-                    if w>960:
-                        image=cv.resize(image,(960,round(h*960/w)))
+                    if w>1280:
+                        image=cv.resize(image,(1280,round(h*1280/w)))
                     ok, jpg = encode_frame(image)
                     if ok:
                         self.frame=(time.monotonic(),jpg.tobytes(),image)
@@ -246,7 +246,7 @@ class LAN(ThreadingHTTPServer):
 
 
 def encode_frame(image):
-    for quality in (72,55,38):
+    for quality in (84,72,55,38,24,14):
         ok,jpg=cv.imencode('.jpg',image,[cv.IMWRITE_JPEG_QUALITY,quality])
         if ok and jpg.size<=262144:return ok,jpg
     return cv.imencode('.jpg',cv.resize(image,(480,270)),[cv.IMWRITE_JPEG_QUALITY,60])
@@ -267,7 +267,7 @@ def main(test=False):
     icon=str(Path(__file__).with_name('drop.ico'))
     root.iconbitmap(default=icon)
     root.iconbitmap(icon)
-    root.title('Chamber Leak Monitor · 현장 시험 v0.0.18')
+    root.title('Chamber Leak Monitor · 현장 v0.0.19')
     root.option_add('*Font','{Malgun Gothic} 11')
     from .ocean import apply_ocean
     apply_ocean(root)
@@ -322,6 +322,8 @@ def main(test=False):
         return
     pair=PairUI(panel,field,code,info,photo,settings)
     pair.manage(book)
+    from .invitations import Invitations
+    invites=Invitations(book,field,settings,qr,photo)
     boxes=dict(mode=mode,host=host,source=index,camera=camera,user=user,password=password,
                plug=field.ip,account=field.user,secret=field.password,wss=field.host,token=field.token)
     def restore():
@@ -334,6 +336,7 @@ def main(test=False):
             else:
                 b.delete(0,'end')
                 b.insert(0,value)
+        switch()
     def save():
         try:
             settings.save(devices={k:b.get() for k,b in boxes.items()})
@@ -343,9 +346,24 @@ def main(test=False):
     ttk.Button(pair.bar,text='장치 설정 저장',command=save).pack(side='right')
     ttk.Button(pair.bar,text='불러오기',command=restore).pack(side='right')
     feed=None
-    restore()
     pair.roles.pack_configure(before=view)
     pair.bar.pack_configure(before=view)
+    relay_action=ttk.Button(pair.bar,text='등록 코드 · QR / 이메일',command=lambda:book.select(invites.page))
+    def switch(event=None):
+        relay=mode.current()==1
+        host.configure(state='disabled' if relay else 'normal')
+        if relay:
+            pair.roles.pack_forget()
+            pair.lan_actions.pack_forget()
+            relay_action.pack(side='left')
+        else:
+            relay_action.pack_forget()
+            pair.lan_actions.pack(side='left')
+            pair.roles.pack(before=pair.bar,fill='x')
+        status.configure(text='Ubuntu 주소와 토큰은 P110M 탭에서 설정 → 시작 → 등록 코드 탭' if relay else '현장 TLS · 시작 후 ID 선택 → QR 발급')
+    mode.bind('<<ComboboxSelected>>',switch)
+    restore()
+    switch()
     def stop():
         nonlocal feed
         if feed:
@@ -361,11 +379,11 @@ def main(test=False):
         info.configure(text='')
         status.configure(text='송출 중지됨')
         start_button.configure(state='normal')
-        host.configure(state='normal')
+        switch()
         index.configure(state='readonly')
         mode.configure(state='readonly')
-        for field in entries:
-            field.configure(state='normal')
+        for item in entries:
+            item.configure(state='normal')
 
     def start():
         nonlocal feed
@@ -388,7 +406,7 @@ def main(test=False):
         new=Feed()
         try:
             if field.station:
-                status.configure(text='기존 시험 WSS 연결을 먼저 종료하세요.')
+                status.configure(text='기존 WSS 연결을 먼저 종료하세요.')
                 return
             if mode.current()==1:
                 if not field.link():
@@ -397,7 +415,7 @@ def main(test=False):
                 field.ws.configure(state='disabled')
                 pair.open_mode.set(False)
                 pair.unlock.configure(state='disabled')
-                info.configure(text='Ubuntu Relay · 휴대전화에서 서버 주소와 개별 등록 코드를 입력하세요.')
+                info.configure(text='Ubuntu Relay · 등록 코드 탭에서 QR 발급 또는 이메일 전송')
             else:pair.start(ip)
         except (OSError,RuntimeError,ValueError):
             status.configure(text='노트북 IPv4 주소 또는 포트 사용 여부를 확인하세요.')
@@ -431,7 +449,12 @@ def main(test=False):
     if test:
         root.withdraw()
         root.update_idletasks()
-        assert len(book.tabs())==4
+        assert len(book.tabs())==5
+        mode.current(1)
+        switch()
+        assert pair.roles not in panel.pack_slaves() and pair.lan_actions not in pair.bar.pack_slaves()
+        mode.current(0)
+        switch()
         assert pair.role.get()=='viewer2'
         assert panel.pack_slaves().index(pair.roles)<panel.pack_slaves().index(view)
         pair.select.current(0)

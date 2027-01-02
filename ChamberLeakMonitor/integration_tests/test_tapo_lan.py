@@ -33,7 +33,7 @@ def test_stream(monkeypatch,stream):
             if self.reads:
                 frame=feed.current()
                 assert frame[1].startswith(b'\xff\xd8')
-                assert frame[2].shape==(540,960,3)
+                assert frame[2].shape==(720,1280,3)
                 feed.stop.set()
                 return False,None
             self.reads+=1

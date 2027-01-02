@@ -36,7 +36,7 @@ class Panel:
         self.samples=self.events.recent()
         self.busy=False
         page=ttk.Frame(book,padding=12)
-        book.add(page,text=' P110M · 누수 모의 시험 ')
+        book.add(page,text=' P110M · 누수 모의 ')
         def row():
             box=ttk.Frame(page)
             box.pack(fill='x',pady=4)
@@ -58,7 +58,7 @@ class Panel:
         self.connect=button(r,'조회 시작',self.toggle)
         r=row()
         ttk.Label(r,text='P110M',font=('Malgun Gothic',12,'bold')).pack(side='left',padx=4)
-        self.power=tk.Label(r,text='출력 미확인',font=('Malgun Gothic',12,'bold'),
+        self.power=tk.Label(r,text='전원 미확인',font=('Malgun Gothic',12,'bold'),
                             bg=POWER_COLORS['UNKNOWN'][0],fg=POWER_COLORS['UNKNOWN'][1],padx=12,pady=3)
         self.power.pack(side='left',padx=6)
         self.meter=ttk.Label(r,font=('Malgun Gothic',12,'bold'))
@@ -66,9 +66,6 @@ class Panel:
         self.detail=ttk.Label(row())
         self.detail.pack(side='left')
         r=row()
-        self.armed_until=0
-        self.test=tk.BooleanVar(value=False)
-        ttk.Checkbutton(r,text='비모터 시험 부하 확인 (연결 중)',variable=self.test,command=self.arm).pack(side='left')
         self.allow=tk.BooleanVar(value=True)
         ttk.Checkbutton(r,text='원격 직접 제어 허용',variable=self.allow).pack(side='left')
         r=row()
@@ -76,7 +73,7 @@ class Panel:
         button(r,'긴급 조치',self.urgent)
         def power_button(target):
             fill,ink,muted=POWER_COLORS[target]
-            widget=tk.Button(r,text='시험 '+target,command=lambda:self.command(target),
+            widget=tk.Button(r,text='전력 '+target,command=lambda:self.command(target),
                 font=('Malgun Gothic',11,'bold'),width=9,pady=4,relief='flat',borderwidth=1,
                 bg=muted,fg=ink,activebackground=fill,activeforeground=ink,
                 disabledforeground='#667085',state='disabled',takefocus=True)
@@ -84,7 +81,7 @@ class Panel:
             return widget
         self.on=power_button('ON')
         self.off=power_button('OFF')
-        self.result=ttk.Label(r,text='읽기 전용')
+        self.result=ttk.Label(r,text='')
         self.result.pack(side='left')
         r=row()
         for i in range(2):
@@ -189,7 +186,7 @@ class Panel:
 
     def history(self):
         win=tk.Toplevel()
-        win.title('시험 이력 · UTC')
+        win.title('전원 이력 · UTC')
         box=tk.Listbox(win,width=100,height=18)
         box.pack(fill='both',expand=True)
         for ts,text in self.events.db.execute('select * from audit order by rowid desc limit 500'):
@@ -205,7 +202,7 @@ class Panel:
         try:
             self.station=Station(self.host.get().strip(),self.token.get().strip())
         except ValueError:
-            self.ws_status.configure(text='시험 주소 및 토큰 확인')
+            self.ws_status.configure(text='Ubuntu 주소 및 토큰 확인')
             return
         self.station.worker.start()
         self.ws.configure(text='WSS 종료')
@@ -215,10 +212,6 @@ class Panel:
         self.events.request(i,value,time.monotonic())
         note={'WET':'발생 확인 중 (0.3초)','DRY':'해제 확인 중 (3초)','UNKNOWN':'미확인'}[value]
         self.result.configure(text=f'S{i+1} {note}')
-
-    def arm(self):
-        self.disarm()
-        self.armed_until=float('inf') if self.test.get() else 0
 
     def action(self,close):
         idx=self.list.curselection()
@@ -237,13 +230,12 @@ class Panel:
 
     def toggle(self):
         if self.pending or self.busy:return
-        self.test.set(False)
         if self.plug:
             self.disarm()
             self.plug.stop.set()
             self.plug=None
             self.connect.configure(text='조회 시작')
-            self.result.configure(text='연결 종료 · 출력 유지')
+            self.result.configure(text='연결 종료 · 전원 유지')
         else:
             ip=self.ip.get().strip()
             if not self.private(ip) or not self.user.get().strip() or not self.password.get():
@@ -251,14 +243,15 @@ class Panel:
                 return
             self.plug=Plug(ip,self.user.get().strip(),self.password.get())
             self.connect.configure(text='조회 종료')
-            self.result.configure(text='읽기 전용')
+            self.result.configure(text='')
         for box in (self.ip,self.user,self.password):
             box.configure(state='disabled' if self.plug else 'normal')
 
     def ready(self,target):
-        if not self.plug or not self.test.get() or time.monotonic()>=self.armed_until or self.pending or self.plug.snapshot()['output']=='UNKNOWN':
+        if not self.plug or self.pending:
             return False
-        return target in ('ON','OFF')
+        p=self.plug.snapshot()
+        return p['quality']=='VALID' and (p['output'],target) in (('ON','OFF'),('OFF','ON'))
 
     def command(self,target,remote=None):
         if self.busy or not self.ready(target):return
@@ -289,7 +282,7 @@ class Panel:
             self.pending=key
             self.remote=self.station if remote else None
             self.plug.permit.set()
-            self.plug.commands.put_nowait((key,target,min(expires,self.armed_until)))
+            self.plug.commands.put_nowait((key,target,expires))
             self.result.configure(text=target+' PENDING')
         finally:
             self.busy=False
@@ -331,7 +324,6 @@ class Panel:
                 self.remote=None
             self.pending=None
             self.guest_pending=False
-            if result!='SUCCEEDED':self.test.set(False)
             self.disarm()
             self.result.configure(text=result)
         p=self.plug.snapshot() if self.plug else EMPTY
@@ -340,8 +332,7 @@ class Panel:
             self.samples=self.events.recent()
             self.last_sample=now
             self.draw()
-        if p['output']=='UNKNOWN' or now>=self.armed_until:
-            self.test.set(False)
+        if p['output']=='UNKNOWN':
             self.disarm()
         for b,t in ((self.on,'ON'),(self.off,'OFF')):
             enabled=self.ready(t) and not self.busy
@@ -349,7 +340,7 @@ class Panel:
         watts=p['watts'] if p['watts'] is not None else '--'
         output=p['output']
         fill,ink,_=POWER_COLORS.get(output,POWER_COLORS['UNKNOWN'])
-        self.power.configure(text='출력 '+(output if output in ('ON','OFF') else '미확인'),bg=fill,fg=ink)
+        self.power.configure(text='전원 '+(output if output in ('ON','OFF') else '미확인'),bg=fill,fg=ink)
         self.meter.configure(text=f"{watts} W   /   {p['meter_quality']}   "+(self.plug.error if self.plug else ''))
         self.detail.configure(text=f"마지막 유효 측정   {p['last_watts'] if p['last_watts'] is not None else '--'} W   {p['meter_observed_at'] or ''}")
         s=self.events.state
@@ -358,20 +349,19 @@ class Panel:
         frame=feed.current() if feed else None
         common=[]
         if not self.plug:common.append('P110M 조회 시작')
-        elif p['output']=='UNKNOWN':common.append('플러그 출력 확인 대기')
-        if not self.test.get():common.append('비모터 시험 부하 확인 체크')
+        elif p['output']=='UNKNOWN':common.append('플러그 전원 확인 대기')
         if self.pending or self.busy:common.append('명령 처리 중')
         remote=common.copy()
         if not self.allow.get():remote.append('원격 직접 제어 허용 체크')
         if not self.station or not self.station.connected:remote.append('TLS 연결 대기')
-        local=' · '.join(common) or '사유 입력 후 ON/OFF · 실제 출력 전환'
+        local=' · '.join(common) or '사유 입력 후 ON/OFF · 실제 전원 전환'
         self.gates.configure(text=local+'\n원격  '+(' · '.join(remote) or '요청 수신 가능'))
         if feed:
             feed.telemetry=(now,json.dumps(dict(sensors=s,power=p,alarms=labels[:20],count=len(rows),samples=[x[1] for x in self.samples[-90:]])).encode())
         if self.station:
             st=self.station
             st.blockers={'common':' · '.join(remote),'on':''}
-            st.bench=not remote and self.ready('OFF')
+            st.bench=not remote and (self.ready('OFF') or self.ready('ON'))
             if not self.busy and not st.incoming.empty():
                 cmd=st.incoming.get_nowait()
                 self.banner.after_idle(self.receive,st,cmd)

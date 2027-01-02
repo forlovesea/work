@@ -29,7 +29,7 @@ fun notifyLeak(context: Context,event:JSONObject){
     val nm=context.getSystemService(NotificationManager::class.java)
     if(!nm.areNotificationsEnabled()) return
     val channel="leak_test_v1"
-    nm.createNotificationChannel(NotificationChannel(channel,"누수 시험 경보",NotificationManager.IMPORTANCE_HIGH))
+    nm.createNotificationChannel(NotificationChannel(channel,"누수 전원 경보",NotificationManager.IMPORTANCE_HIGH))
     val n=Notification.Builder(context,channel).setSmallIcon(android.R.drawable.ic_dialog_alert)
         .setContentTitle(leakLabel(event.optString("type"))+" · "+event.optString("sensor_id"))
         .setContentText(event.optString("ts")+" UTC").setAutoCancel(true).setOnlyAlertOnce(true)
@@ -68,12 +68,12 @@ fun notifyLeak(context: Context,event:JSONObject){
     val snapshot=info
     val user=snapshot?.optString("user").orEmpty()
     HorizontalDivider()
-    Text("P110M 전원 제어 · 시험 부하",style=MaterialTheme.typography.titleLarge)
+    Text("P110M 전원 제어",style=MaterialTheme.typography.titleLarge)
     Text("등록 권한   "+if(user=="guest") "공용 · 조회 및 제어" else user.ifEmpty { "미확인" })
     val controller=user=="operator" || user=="guest"
     val last=snapshot?.optJSONObject("last")
     val state=last?.optString("state")
-    if(last!=null) Text("최근 시험 요청  "+last.optString("desired")+" · "+state)
+    if(last!=null) Text("최근 전원 요청  "+last.optString("desired")+" · "+state)
     val gates=snapshot?.optJSONObject("blocks")
     val common=gates?.optString("common").orEmpty()
     val manual=snapshot?.optBoolean("manual")==true
@@ -87,18 +87,20 @@ fun notifyLeak(context: Context,event:JSONObject){
         !sameSession -> "현장 세션 갱신 중"
         controller && !manual -> "Windows v0.0.15 이상으로 업데이트하세요."
         controller && common.isNotBlank() -> "Windows 확인 · "+common
-        else -> controlBlock(user,snapshot.optBoolean("can_off",snapshot.optBoolean("enabled")),videoReady || manual,
+        else -> controlBlock(user,snapshot.optBoolean(if(data?.optJSONObject("power")?.optString("output")=="OFF") "can_on" else "can_off",snapshot.optBoolean("enabled")),videoReady || manual,
             sending || state=="PENDING" || state=="SENT",null,fresh,
             data?.optJSONObject("power")?.optString("output").orEmpty())
     }
-    val ready=block==null
-    Text(block ?: "누수 경보와 별개로 실제 출력이 전환됩니다 · 비모터 시험 부하 전용")
+    val outputNow=data?.optJSONObject("power")?.optString("output").orEmpty()
+    fun permitted(action:String)=block==null && !sending && oppositePower(outputNow,action)
+    val ready=permitted(desired)
+    Text(block ?: "누수 경보와 별개로 실제 전원이 전환됩니다")
     if(controller && user=="guest"){
         OutlinedTextField(author,{author=it.take(32)},label={Text("공용 사용자 이름 (필수)")},singleLine=true)
     }
     Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
         for(action in listOf("OFF","ON")){
-            Button(colors=powerButtonColors(action),enabled=ready && !sending,onClick={desired=action;reason=""}){Text("시험 $action")}
+            Button(colors=powerButtonColors(action),enabled=permitted(action),onClick={desired=action;reason=""}){Text("전력 $action")}
         }
     }
     var reviewing by remember(desired){mutableStateOf(false)}
@@ -107,12 +109,12 @@ fun notifyLeak(context: Context,event:JSONObject){
             text={if(reviewing) Column{
                 Text("P110M에 연결된 장치의 전원이 즉시 차단됩니다.")
                 Text("사유  "+reason.trim())
-                if(!ready)Text(block.orEmpty())
+                if(!ready)Text(block ?: "전원 상태 변경 · 취소 후 다시 확인하세요.")
             } else Column{
                 if(user=="guest") OutlinedTextField(author,{author=it.take(32)},label={Text("사용자 이름")},singleLine=true)
                 OutlinedTextField(reason,{reason=it.take(100)},label={Text("제어 사유 (필수)")},singleLine=true)
                 TextButton(onClick={reason="긴급 조치"}){Text("긴급 조치 · 사유는 추후 수정")}
-                if(!ready)Text(block.orEmpty())
+                if(!ready)Text(block ?: "전원 상태 변경 · 취소 후 다시 확인하세요.")
             }},
             dismissButton={TextButton(onClick={desired=""}){Text("취소")}},
             confirmButton={Button(colors=powerButtonColors(desired),enabled=ready && !sending && reason.isNotBlank() && (user!="guest" || author.isNotBlank()),onClick={
@@ -128,10 +130,10 @@ fun notifyLeak(context: Context,event:JSONObject){
                             val req=request(base+"bench",key).header("Idempotency-Key",UUID.randomUUID().toString())
                                 .post(body.toRequestBody("application/json".toMediaType())).build()
                             http.newBuilder().retryOnConnectionFailure(false).build().newCall(req).execute().use {
-                                if(it.code==202) "접수됨 · 최근 시험 요청 결과를 확인하세요" else "접수 실패 HTTP ${it.code}"
+                                if(it.code==202) "접수됨 · 최근 전원 요청 결과를 확인하세요" else "접수 실패 HTTP ${it.code}"
                             }
                         }
-                    }catch(e:Exception){feedback="결과 미확인 · 현장에서 출력을 확인하세요"}
+                    }catch(e:Exception){feedback="결과 미확인 · 현장에서 전원을 확인하세요"}
                     finally{sending=false}
                 }
             }){Text(if(reviewing)"전원 끄기" else if(desired=="OFF")"다음" else "ON 실행")}})

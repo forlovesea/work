@@ -62,13 +62,19 @@ class Settings:
         finally:
             tmp.unlink(missing_ok=True)
 
-    def update(self,slot,name=None,password=None,before_save=None):
+    def update(self,slot,name=None,password=None,before_save=None,email=None):
         rows=self.data['accounts'].copy()
         if name is None:
             rows.pop(slot,None)
         else:
             if any(k!=slot and v['name'].casefold()==name.casefold() for k,v in rows.items()):
                 raise ValueError('이미 등록된 ID입니다.')
-            rows[slot]=account(name,password)
+            old=rows.get(slot,{})
+            row=old.copy() if not password and old.get('name')==name and email is not None else account(name,password)
+            if email:
+                from .invitations import address
+                row['email']=address(email)
+            elif email is not None:row.pop('email',None)
+            rows[slot]=row
         if before_save:before_save()
         self.save(accounts=rows)

@@ -41,6 +41,13 @@ def laboratory(phones, station_key, database=':memory:'):
                     stored.append(event['event_id'])
                 video = bool(viewers) and data['camera']['state']=='ONLINE'
                 response=dict(seq=data['state_seq'],stored=stored,video=video)
+                if hasattr(app.state,'invite'):
+                    response['invite_generation']=app.state.invite_generation
+                    if 'invite' in msg:
+                        try:
+                            response['code']=app.state.invite(msg['invite'])
+                        except (OSError,ValueError):
+                            response['code']=None
                 cmd=bench.update(msg)
                 if cmd:response['command']=cmd
                 await ws.send_json(response)

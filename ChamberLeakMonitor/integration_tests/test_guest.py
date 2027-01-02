@@ -74,7 +74,7 @@ async def exercise(server):
                 output='ON'
                 for desired in ('OFF','ON'):
                     info=await (await http.get(base+'bench',headers=guest)).json()
-                    assert info['user']=='guest' and info['samples'] and info['can_on']
+                    assert info['user']=='guest' and info['samples'] and info['can_'+desired.lower()] and not info['can_'+output.lower()]
                     body.update(session_id=st.sid,desired=desired)
                     headers={**guest,'Idempotency-Key':str(uuid.uuid4())}
                     assert (await http.post(base+'bench',headers=headers,json=body)).status==202
@@ -83,7 +83,7 @@ async def exercise(server):
                     output=desired
                     assert not await push(output,dict(command_id=cmd['command_id'],state='SUCCEEDED'))
                     assert (await (await http.get(base+'bench',headers=guest)).json())['last']['state']=='SUCCEEDED'
-                assert not await push('ON',sensor='WET')
+                assert not await push('OFF',sensor='WET')
                 assert (await ws.receive_json(timeout=5))['type']=='incident'
                 async def submit(**changes):
                     return (await http.post(base+'bench',headers={**guest,'Idempotency-Key':str(uuid.uuid4())},json={**body,**changes})).status

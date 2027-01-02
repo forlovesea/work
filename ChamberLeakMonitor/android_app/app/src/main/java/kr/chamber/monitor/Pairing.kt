@@ -12,6 +12,15 @@ import javax.net.ssl.X509TrustManager
 internal data class Pairing(val host:String,val code:String,val cert:String,val login:String)
 
 internal fun parsePair(text:String):Pairing {
+    if(text.startsWith("CLMR1|")){
+        require(text.length in 45..350)
+        val p=text.split('|')
+        require(p.size==4 && p[3] in listOf("operator","viewer2","viewer3","viewer4","viewer5","guest"))
+        require(p[1].matches(Regex("[A-Za-z0-9.-]{1,253}(:[0-9]{1,5})?")))
+        require(p[1].substringAfter(':',"443").toInt() in 1..65535)
+        require(p[2].matches(Regex("[A-Za-z0-9_-]{32}")))
+        return Pairing(p[1],p[2],"","")
+    }
     require(text.length in 100..1800)
     val parts=text.split('|')
     require(parts.size==5 && ((parts[0]=="CLM7" && parts[4].matches(Regex("[A-Za-z0-9_.-]{1,32}"))) || (parts[0]=="CLM9" && parts[4]=="shared")))

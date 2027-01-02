@@ -45,12 +45,10 @@ def test_panel_cycle(monkeypatch):
     dev=Device()
     dev.protocol=dev
     try:
-        ui.test.set(True)
-        ui.arm()
         assert ui.allow.get()
         ui.refresh(feed)
-        assert ui.off.cget('state')=='normal' and ui.on.cget('state')=='normal'
-        assert ui.on.cget('bg')=='#BCEACB' and ui.off.cget('bg')=='#FFC7C7'
+        assert ui.off.cget('state')=='normal' and ui.on.cget('state')=='disabled'
+        assert ui.off.cget('bg')=='#FFC7C7'
         assert not st.blockers['on']
         ui.off.invoke()
         assert plug.commands.empty()
@@ -71,9 +69,9 @@ def test_panel_cycle(monkeypatch):
             plug.results.put((key,result))
             ui.refresh(feed)
             assert result=='SUCCEEDED' and plug.snapshot()['output']==desired
-            assert ui.power.cget('bg')==button.cget('bg')
-            assert ui.power.cget('text')=='출력 '+desired
-            assert ui.test.get() and st.bench and ui.on.cget('state')=='normal'
+            assert button.cget('state')=='disabled'
+            assert ui.power.cget('text')=='전원 '+desired
+            assert st.bench and (ui.on if desired=='OFF' else ui.off).cget('state')=='normal'
         import uuid
         from datetime import datetime, timezone, timedelta
         st.sid=str(uuid.uuid4())
@@ -104,7 +102,7 @@ def test_panel_cycle(monkeypatch):
             assert plug.commands.empty()
         ui.events.request(0,'WET',time.monotonic()-1)
         ui.refresh(feed)
-        assert not st.blockers['on'] and ui.on.cget('state')=='normal'
+        assert not st.blockers['on'] and ui.on.cget('state')=='disabled'
         assert ui.events.open()
         for target in ('OFF','ON'):
             ui.urgent()
@@ -126,14 +124,14 @@ def test_panel_cycle(monkeypatch):
         ui.list.selection_set(0)
         ui.action(False)
         ui.refresh(feed)
-        assert ui.on.cget('state')=='normal' and ui.list.curselection()==(0,)
+        assert ui.on.cget('state')=='disabled' and ui.list.curselection()==(0,)
         ui.action(True)
         ui.refresh(feed)
-        assert ui.on.cget('state')=='normal'
+        assert ui.on.cget('state')=='disabled'
         assert len(confirmations)==3
-        ui.armed_until=0
+        ui.plug=None
         ui.refresh(feed)
-        assert not st.bench and not ui.test.get()
+        assert not st.bench
         assert ui.on.cget('state')=='disabled' and ui.off.cget('state')=='disabled'
     finally:
         ui.events.db.close()

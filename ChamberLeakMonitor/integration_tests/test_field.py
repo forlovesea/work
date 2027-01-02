@@ -90,8 +90,8 @@ def test_mismatch():
 
 def test_interlock():
     db=Incidents(':memory:')
-    p=SimpleNamespace(plug=SimpleNamespace(snapshot=lambda:{'output':'OFF'}),
-                      events=db,pending=None,armed_until=time.monotonic()+600,test=SimpleNamespace(get=lambda:True))
+    p=SimpleNamespace(plug=SimpleNamespace(snapshot=lambda:{'output':'OFF','quality':'VALID'}),
+                      events=db,pending=None)
     assert Panel.ready(p,'ON')
     for i in range(2):db.request(i,'DRY',0)
     db.tick(3)
@@ -99,7 +99,7 @@ def test_interlock():
     db.request(1,'WET',4)
     assert Panel.ready(p,'ON')
     db.tick(5)
-    assert Panel.ready(p,'OFF')
+    assert not Panel.ready(p,'OFF')
     db.request(1,'DRY',6)
     db.tick(9)
     assert Panel.ready(p,'ON')

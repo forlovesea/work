@@ -63,7 +63,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
     val http=remember(cert){runCatching { privateClient(cert) }.getOrNull()}
     if(http==null){
         Column(Modifier.safeDrawingPadding().padding(20.dp)){
-            Text("노트북 시험 인증서 만료 또는 오류")
+            Text("노트북 TLS 인증서 만료 또는 오류")
             Button(onClick={vault.clear();cert=""}){Text("등록 초기화")}
         }
         return
@@ -82,8 +82,8 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
     var login by remember { mutableStateOf("") }
     var password by remember { mutableStateOf("") }
     var lastState by remember { mutableLongStateOf(0L) }
-    val scan=androidx.activity.compose.rememberLauncherForActivityResult(com.journeyapps.barcodescanner.ScanContract()){ result->
-        result.contents?.let { text->
+    val clipboard=androidx.compose.ui.platform.LocalClipboardManager.current
+    fun importRegistration(text:String){
             runCatching { parsePair(text) }.onSuccess { pair->
                 cert=pair.cert
                 base="https://"+pair.host+"/mobile/v1/"
@@ -93,10 +93,12 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
                 access="";lastState=0L;state=null;video=false
                 login=pair.login
                 password=""
-                status=if(login.isEmpty()) "공용 제어 연결 중" else "ID 확인 후 암호를 입력하세요."
-                active=login.isEmpty()
+                status=if(cert.isEmpty()) "서버 주소를 확인한 뒤 등록하세요." else if(login.isEmpty()) "공용 제어 연결 중" else "ID 확인 후 암호를 입력하세요."
+                active=cert.isNotEmpty() && login.isEmpty()
             }.onFailure { status="등록 QR과 노트북·휴대전화 시간을 확인하세요" }
-        }
+    }
+    val scan=androidx.activity.compose.rememberLauncherForActivityResult(com.journeyapps.barcodescanner.ScanContract()){ result->
+        result.contents?.let { importRegistration(it.trim()) }
     }
     val scope=rememberCoroutineScope()
     var connectionIssue by remember { mutableStateOf("") }
@@ -223,7 +225,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
         OceanPanel(MaterialTheme.colorScheme.primaryContainer){
-            Text("챔버 누수 감시   v0.0.18",style=MaterialTheme.typography.headlineSmall)
+            Text("챔버 누수 감시   v0.0.19",style=MaterialTheme.typography.headlineSmall)
             Text(status)
         }
         if(active && connectionIssue.isNotEmpty()){
@@ -237,7 +239,11 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
             Button(onClick={
                 scan.launch(com.journeyapps.barcodescanner.ScanOptions().setDesiredBarcodeFormats("QR_CODE")
                     .setOrientationLocked(false).setBeepEnabled(false).setPrompt("노트북의 기기 등록 QR을 스캔하세요"))
-            }){Text("노트북 TLS 등록 QR 스캔")}
+            }){Text("등록 QR 스캔")}
+            OutlinedButton(onClick={
+                val line=clipboard.getText()?.text?.lineSequence()?.map { it.trim() }?.firstOrNull { it.startsWith("CLMR1|") }
+                if(line!=null) importRegistration(line) else status="메일의 CLMR1 등록 정보를 복사하세요."
+            }){Text("이메일 등록 정보 붙여넣기")}
             Text("신뢰하는 노트북의 QR만 스캔하세요. 공용 QR은 암호 없이 조회와 전원 제어가 가능합니다.")
             if(login.isNotEmpty()){
                 Text("등록 ID   $login")
@@ -266,7 +272,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
             val d=state?.optJSONObject("data")
             OceanPanel{
             Text(if(online) "CHAMBER 01  /  "+d?.optString("mode") else "OFFLINE · 상태 미확인")
-            if(online && d!=null) OutlinedButton(onClick={video=!video}){Text(if(video)"영상 닫기" else "시험 영상 보기")}
+            if(online && d!=null) OutlinedButton(onClick={video=!video}){Text(if(video)"영상 닫기" else "실시간 영상 보기")}
             if(online && d!=null) {
                 for(id in listOf("S1","S2")){
                     val value=d.getJSONObject("sensors").getJSONObject(id).getString("state")
@@ -277,9 +283,9 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
                 val watts=if(age<10000 && p.optString("meter_quality")=="VALID") p.optString("watts") else "--"
                 PowerStatus(if(age<10000) p.optString("output") else "UNKNOWN","$watts W    "+(if(age<10000) p.optString("meter_quality") else "STALE"))
                 if(!p.isNull("meter_observed_at")) Text("마지막 유효 조회 "+p.optString("meter_observed_at"))
-                if(d.optString("mode")=="simulator") Text("센서 모의 시험 · 펌프 운전 판단 금지")
+                if(d.optString("mode")=="simulator") Text("센서 모의 · 펌프 운전 판단 금지")
 
-                if(video) frame?.let { Image(it.asImageBitmap(),"시험 영상",Modifier.fillMaxWidth()) } ?: Text("영상 대기 · 카메라 "+d.optJSONObject("camera")?.optString("state"))
+                if(video) frame?.let { Image(it.asImageBitmap(),"실시간 영상",Modifier.fillMaxWidth()) } ?: Text("영상 대기 · 카메라 "+d.optJSONObject("camera")?.optString("state"))
 
             }
             }

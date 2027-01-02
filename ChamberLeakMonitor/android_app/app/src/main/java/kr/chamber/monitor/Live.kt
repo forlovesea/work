@@ -58,6 +58,13 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
     var notifications by remember { mutableStateOf(context.getSystemService(android.app.NotificationManager::class.java).areNotificationsEnabled()) }
     val permission=androidx.activity.compose.rememberLauncherForActivityResult(androidx.activity.result.contract.ActivityResultContracts.RequestPermission()){notifications=it}
     val vault=remember { SessionVault(context.applicationContext) }
+    val watch=remember { android.content.Intent(context,LeakWatch::class.java) }
+    var since by remember { mutableLongStateOf(vault.registration()?.getOrNull(4)?.toLongOrNull() ?: 0L) }
+    var watchError by remember { mutableStateOf("") }
+    fun startWatch(){
+        runCatching { context.startForegroundService(watch) }
+            .onSuccess { watchError="" }.onFailure { watchError="잠금 중 감시 시작 실패 · 앱을 다시 열어 주세요." }
+    }
     val saved=remember { vault.read()?.takeIf { runCatching { privateClient(it.third) }.isSuccess } }
     var cert by remember { mutableStateOf(saved?.third ?: "") }
     val http=remember(cert){runCatching { privateClient(cert) }.getOrNull()}
@@ -125,8 +132,12 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
                     code="";password="";login=""
                     access=grant.getString("access_token")
                     refresh=grant.getString("refresh_token")
-                    runCatching { vault.save(base,refresh,cert) }.onFailure { vault.clear() }
-                    expiry=android.os.SystemClock.elapsedRealtime()+grant.getLong("expires_in")*1000
+                    val monitor=grant.optString("monitor_token")
+                    if(since==0L)since=grant.optLong("server_ms",System.currentTimeMillis())
+                    runCatching { vault.save(base,refresh,cert,monitor,since) }.onSuccess {
+                        if(monitor.isNotEmpty())startWatch() else context.stopService(watch)
+                    }.onFailure { watchError="등록 저장 실패 · 휴대전화 저장소 확인" }
+                    expiry=android.os.SystemClock.elapsedRealtime()+maxOf(1L,grant.getLong("expires_in")-30)*1000
                 }
                 val messages=Channel<String>(128)
                 val socket=http.newWebSocket(request(base+"ws/state",access).build(),object:WebSocketListener(){
@@ -158,24 +169,15 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
                     }
                 } finally { socket.cancel(); messages.cancel() }
             } catch(e:CancellationException){ throw e }
-            catch(e:Denied){ vault.clear(); active=false; password=""; refresh=""; access=""
-                if(login.isEmpty()){code="";status="등록 만료 또는 공용 접속 종료 · 새 QR을 스캔하세요."}
-                else status="암호 또는 QR을 확인하세요. 5회 실패 또는 10분 경과 시 QR을 재발급하세요.";  state=null; history=emptyList(); break }
+            catch(e:Denied){ context.stopService(watch);vault.clear();since=0L; active=false; password=""; refresh=""; access=""
+                if(login.isEmpty()){code="";status="등록 해제 또는 공용 만료 · 개인은 기존 코드로 등록하세요."}
+                else status="암호 또는 QR을 확인하세요. 5회 실패 시 Windows에서 QR을 다시 표시하세요.";  state=null; history=emptyList(); break }
             catch(e:Exception){
-                if(access.isEmpty() || android.os.SystemClock.elapsedRealtime()>=expiry){
-                    val stage=if(refresh.isEmpty()) "HTTPS 등록" else "세션 갱신"
-                    status="$stage 실패 · $host · "+explain(e)
-                    active=false;password="";access="";video=false;state=null;history=emptyList()
-                    if(login.isEmpty()){code="";refresh="";vault.clear()}
-                    break
-                }
-                failures++
-                connectionIssue="WSS · "+explain(e)
-                if(failures>=3){
-                    connectionIssue+=" · 자동 재시도 중지"
-                    break
-                }
-                delay(2000L*failures)
+                failures=(failures+1).coerceAtMost(6)
+                val wait=minOf(30L,1L shl failures)
+                connectionIssue=explain(e)+" · "+wait+"초 후 자동 재연결"
+                if(access.isEmpty())status="연결 복구 중 · 등록 정보 유지"
+                delay(wait*1000)
             }
         }
     }
@@ -194,8 +196,8 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
                     }
                 } catch(e:CancellationException){throw e}
                 catch(e:Denied){
-                    vault.clear();active=false;state=null;access="";refresh="";video=false;history=emptyList()
-                    status="접속 종료 · 새 QR을 스캔하세요."
+                    if(refresh.isNotEmpty() && isActive) { access=""; retry++ }
+                    status="접속 갱신 중"
                     break
                 } catch(e:Exception){status="HTTPS 상태 조회 실패 · $host · "+explain(e)}
             }
@@ -225,7 +227,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
         OceanPanel(MaterialTheme.colorScheme.primaryContainer){
-            Text("챔버 누수 감시   v0.0.19",style=MaterialTheme.typography.headlineSmall)
+            Text("챔버 누수 감시   v0.0.20",style=MaterialTheme.typography.headlineSmall)
             Text(status)
         }
         if(active && connectionIssue.isNotEmpty()){
@@ -233,7 +235,8 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
             OutlinedButton(onClick={retry++}){Text("실시간 연결 다시 시도")}
         }
         if(!notifications) OutlinedButton(onClick={permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}){Text("WSS 누수 알림 허용")}
-        Text("누수 발생·해제 알림은 앱의 실시간 연결 중에만 동작합니다.")
+        if(watchError.isNotEmpty())Text(watchError)
+        if(active)Text("개인 등록은 자동 복구됩니다. 잠금 중 감시 상태는 휴대전화 알림창에서 확인하세요.")
         if(active)Text((if(cert.isEmpty())"Ubuntu Relay  " else "현장 TLS  ")+host)
         if(!active){
             Button(onClick={
@@ -255,7 +258,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
             } else {
             Text("Ubuntu Relay 등록",style=MaterialTheme.typography.titleMedium)
             OutlinedTextField(host,{host=it.trim()},label={Text("서버 도메인 또는 IP와 포트 (예: relay.example.org:11443)")},singleLine=true)
-            OutlinedTextField(code,{code=it.trim()},label={Text("일회용 등록 코드")},singleLine=true,
+            OutlinedTextField(code,{code=it.trim()},label={Text("개인 영구 코드 또는 공용 일회용 코드")},singleLine=true,
                 visualTransformation=PasswordVisualTransformation())
             Button(enabled=code.length>=20,onClick={
                 if(host.matches(Regex("[A-Za-z0-9.-]+(:[0-9]{1,5})?"))){
@@ -264,10 +267,11 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
                     active=true
                 } else status="서버 주소 확인 필요"
             }){Text("등록 및 연결")}
-            Text("서버에서 발급한 휴대전화별 코드를 입력하세요. 로그아웃 후에는 새 코드가 필요합니다.")
+            Text("개인 코드는 계속 사용할 수 있습니다. 공용 코드는 10분 내 한 번만 사용하세요.")
             }
         } else if(access.isEmpty()){
-            OutlinedButton(onClick={active=false;password="";code="";login="";refresh="";vault.clear();status="등록 취소됨"}){Text("취소 및 QR 다시 스캔")}
+            if(refresh.isEmpty())OutlinedButton(onClick={active=false;password="";code="";login="";status="등록 취소됨"}){Text("취소 및 QR 다시 스캔")}
+            else OutlinedButton(onClick={retry++}){Text("지금 다시 연결")}
         } else {
             val d=state?.optJSONObject("data")
             OceanPanel{
@@ -291,7 +295,9 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
             }
             OceanPanel{Bench(http,base,access,if(online) d else null,video && frame!=null,age<5000)}
             Button(onClick={
+                context.stopService(watch)
                 vault.clear()
+                since=0L
                 val old=access
                 val url=base
                 active=false; password="";login="";state=null; access=""; refresh=""; code=""; history=emptyList(); video=false

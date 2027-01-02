@@ -23,15 +23,16 @@ internal class SessionVault(context: Context) {
             }.generateKey()
     }
 
-    fun save(base:String, refresh:String, cert:String) {
+    fun save(base:String, refresh:String, cert:String, monitor:String="", since:Long=0) {
         val cipher=Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE,key())
         require(cipher.iv.size==12)
-        val data=cipher.iv+cipher.doFinal("$base\n$refresh\n$cert".toByteArray())
+        val data=cipher.iv+cipher.doFinal("$base\n$refresh\n$cert\n$monitor\n$since".toByteArray())
         check(prefs.edit().putString("session",Base64.encodeToString(data,Base64.NO_WRAP)).commit())
     }
 
-    fun read(): Triple<String,String,String>? {
+    fun read()=registration()?.let { Triple(it[0],it[1],it.getOrElse(2){""}) }
+    fun registration():List<String>? {
         val value=prefs.getString("session",null) ?: return null
         return runCatching {
             val data=Base64.decode(value,Base64.NO_WRAP)
@@ -40,7 +41,7 @@ internal class SessionVault(context: Context) {
             val fields=cipher.doFinal(data,12,data.size-12).decodeToString().split('\n')
             val (base,token)=fields
             require(base.startsWith("https://") && token.isNotBlank())
-            Triple(base,token,fields.getOrElse(2){""})
+            fields
         }.getOrNull()
     }
 

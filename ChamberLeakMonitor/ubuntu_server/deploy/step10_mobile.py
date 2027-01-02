@@ -17,7 +17,7 @@ SETTING = b'MOBILE_DIR=/var/lib/chamber-relay/mobile'
 OLD = 'a790799dea1d8761055de0b5a7e3af5ae2bbce158127b2ee8a3b35592b3133d3'
 PREVIOUS_MOBILE = '9b91044be6f27576c4dbfecb01256fc3cb66d43e9a837bad778c5caf2bede673'  # Windows-only guest hooks require no upgrade on Ubuntu.
 NEW = {'main.py': '5263ec8029eaf3be30bbf3b3c253660cf3393ec1e81ee2781378701303eb4c9a',
-       'mobile.py': 'efda62a5b05d1dd4dbefb8643e348d1f7b4f8d84169277ccb39c4a22db3aee1c'}
+       'mobile.py': '80cce93d49a2419a96a76fed2dadca31f3e0924cb0b7d27d94cc7ab71704adde'}
 
 
 def require(ok, message):
@@ -90,7 +90,7 @@ def deploy(app, env, source, backups, apply=False):
     original = main.read_bytes()
     settings = env.read_bytes()
     lines = [line.strip() for line in settings.splitlines()]
-    if checksum(original)==NEW['main.py'] and mobile.exists() and checksum(mobile.read_bytes()) in (NEW['mobile.py'],PREVIOUS_MOBILE) and SETTING in lines:
+    if checksum(original)==NEW['main.py'] and mobile.exists() and checksum(mobile.read_bytes()) in (NEW['mobile.py'],PREVIOUS_MOBILE,'efda62a5b05d1dd4dbefb8643e348d1f7b4f8d84169277ccb39c4a22db3aee1c') and SETTING in lines:
         verify(True)
         print('Already installed; no changes')
         return

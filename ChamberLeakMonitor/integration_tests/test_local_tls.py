@@ -60,7 +60,8 @@ async def run(local,addr,st):
             response=await http.post(base+'enroll',headers=auth)
             grant=await response.json()
             assert grant['user']==user
-            assert (await http.post(base+'enroll',headers=auth)).status==401
+            grant=await (await http.post(base+'enroll',headers=auth)).json()
+            assert grant['user']==user
             auth={'Authorization':'Bearer '+grant['access_token']}
             for group,path in [(states,'state'),(cameras,'video')]:
                 group.append(await stack.enter_async_context(http.ws_connect(base+'ws/'+path,headers=auth)))
@@ -91,9 +92,33 @@ async def run(local,addr,st):
             assert (await http.post(base+'enroll',headers=trial)).status==401
         trial['X-Chamber-Login']=base64.b64encode(b'alice:sample-only').decode()
         assert (await http.post(base+'enroll',headers=trial)).status==401
-        for _ in range(12):
-            # Reissuing an operator code invalidates its predecessor immediately.
+        for _ in range(2):
             prior=local.pairing('operator',record).split('|')[2]
-            local.pairing('operator',record)
+            assert local.pairing('operator',record).split('|')[2]==prior
+            local.revoke('operator')
             old={**trial,'Authorization':'Bearer '+prior}
             assert (await http.post(base+'enroll',headers=old)).status==401
+
+
+def test_lan_restart(tmp_path):
+    from windows_client.preferences import Settings
+    import urllib.request,json
+    settings=Settings(tmp_path/'settings.dat')
+    settings.update('operator','alice','sample-only')
+    row=settings.data['accounts']['operator']
+    row['lan_code']='X'*32
+    settings.save(accounts=settings.data['accounts'])
+    for attempt in range(2):
+        server=LocalTLS('127.0.0.1',0,settings=Settings(settings.path))
+        try:
+            if not attempt:
+                cert=server.der
+                headers={'Authorization':'Bearer '+row['lan_code'],'X-Chamber-Login':base64.b64encode(b'alice:sample-only').decode()}
+            else:
+                assert server.der==cert
+                headers={'Authorization':'Bearer '+token}
+            endpoint=f'https://127.0.0.1:{server.port}/mobile/v1/'+('refresh' if attempt else 'enroll')
+            req=urllib.request.Request(endpoint,data=b'',headers=headers)
+            with urllib.request.build_opener(urllib.request.ProxyHandler({}),urllib.request.HTTPSHandler(context=server.context)).open(req,timeout=5) as res:
+                token=json.load(res)['refresh_token']
+        finally:server.close()

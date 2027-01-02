@@ -65,12 +65,16 @@ class Settings:
     def update(self,slot,name=None,password=None,before_save=None,email=None):
         rows=self.data['accounts'].copy()
         if name is None:
+            if rows.get(slot,{}).get('relay_codes'):
+                raise ValueError('등록 코드 탭에서 기존 개인 등록을 먼저 취소하세요.')
             rows.pop(slot,None)
         else:
             if any(k!=slot and v['name'].casefold()==name.casefold() for k,v in rows.items()):
                 raise ValueError('이미 등록된 ID입니다.')
             old=rows.get(slot,{})
             row=old.copy() if not password and old.get('name')==name and email is not None else account(name,password)
+            if old.get('relay_codes') and not row.get('relay_codes'):
+                raise ValueError('등록 코드 탭에서 기존 개인 등록을 먼저 취소하세요.')
             if email:
                 from .invitations import address
                 row['email']=address(email)

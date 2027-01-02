@@ -42,6 +42,7 @@ def laboratory(phones, station_key, database=':memory:'):
                 video = bool(viewers) and data['camera']['state']=='ONLINE'
                 response=dict(seq=data['state_seq'],stored=stored,video=video)
                 if hasattr(app.state,'invite'):
+                    response['personal_v']=1
                     response['invite_generation']=app.state.invite_generation
                     if 'invite' in msg:
                         try:

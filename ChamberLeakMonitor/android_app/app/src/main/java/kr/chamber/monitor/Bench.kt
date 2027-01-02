@@ -24,17 +24,22 @@ internal fun leakLabel(type:String)=when(type){
     else -> type
 }
 
-fun notifyLeak(context: Context,event:JSONObject){
+@Synchronized fun notifyLeak(context: Context,event:JSONObject){
     if(event.optBoolean("ack") || event.optString("type") !in setOf("LEAK_DETECTED","LEAK_CLEARED")) return
     val nm=context.getSystemService(NotificationManager::class.java)
     if(!nm.areNotificationsEnabled()) return
+    val id=event.optString("event_id")
+    val prefs=context.getSharedPreferences("received",Context.MODE_PRIVATE)
+    val seen=prefs.getString("ids","").orEmpty().split(',')
+    if(id.isEmpty() || id in seen)return
     val channel="leak_test_v1"
-    nm.createNotificationChannel(NotificationChannel(channel,"누수 전원 경보",NotificationManager.IMPORTANCE_HIGH))
+    nm.createNotificationChannel(NotificationChannel(channel,"누수 경보",NotificationManager.IMPORTANCE_HIGH))
     val n=Notification.Builder(context,channel).setSmallIcon(android.R.drawable.ic_dialog_alert)
         .setContentTitle(leakLabel(event.optString("type"))+" · "+event.optString("sensor_id"))
         .setContentText(event.optString("ts")+" UTC").setAutoCancel(true).setOnlyAlertOnce(true)
         .setVisibility(Notification.VISIBILITY_PRIVATE).build()
-    nm.notify(event.optString("event_id"),31,n)
+    nm.notify(id,31,n)
+    prefs.edit().putString("ids",(seen.takeLast(255)+id).joinToString(",")).apply()
 }
 
 @Composable fun Bench(http:okhttp3.OkHttpClient,base:String,key:String,data:JSONObject?,videoReady:Boolean,fresh:Boolean){

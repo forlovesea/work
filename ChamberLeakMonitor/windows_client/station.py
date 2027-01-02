@@ -11,6 +11,7 @@ class Station:
         if not re.fullmatch(r'[a-zA-Z0-9.-]+(:[0-9]{1,5})?',host) or not token:
             raise ValueError()
         self.host=host
+        self.personal=False
         self.invites=queue.Queue(1)
         self.invite_ready=False
         self.url='wss://'+host+'/station/v1/ws/state'
@@ -80,6 +81,7 @@ class Station:
                             await ws.send_json(packet)
                             result=await ws.receive_json(timeout=6)
                             if result['seq']!=state['state_seq']:raise ValueError()
+                            self.personal=result.get('personal_v')==1
                             self.invite_ready=bool(result.get('invite_generation'))
                             if self.invite_ready:self.shared_generation=result['invite_generation']
                             if request is not None:request.put(result.get('code'))

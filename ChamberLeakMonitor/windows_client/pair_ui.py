@@ -67,7 +67,7 @@ class PairUI:
         payload=self.local.shared(True)
         self.field.station.shared_generation=self.local.backend.state.mobile.guests.generation
         self.display(payload)
-        self.info.configure(text='공용 접속 및 전원 제어 · QR 공유 주의 · 체크 해제 시 모두 종료')
+        self.info.configure(text='공용 10분 내 1회 · 다음 기기는 새 QR 발급 · 체크 해제 시 모두 종료')
 
     def sync(self):
         accounts=self.settings.data['accounts']
@@ -111,7 +111,7 @@ class PairUI:
             try:
                 if not delete and pw.get()!=again.get():raise ValueError('암호가 일치하지 않습니다.')
                 def invalidate():
-                    if self.local:
+                    if self.local and (delete or pw.get()):
                         self.local.revoke(user)
                         self.hide()
                 self.settings.update(user,None if delete else name.get().strip(),pw.get(),invalidate,email.get().strip())
@@ -136,12 +136,17 @@ class PairUI:
             self.timer=None
         self.code.configure(image='')
         self.code.image=None
-        self.info.configure(text='ID 선택 후 QR 발급 · 같은 ID 재발급 시 기존 연결 해제')
+        self.info.configure(text='ID 선택 후 QR 발급 · 개인 코드는 계속 사용 가능')
 
     def revoke(self):
         if self.local:
             self.hide()
-            self.local.revoke(self.role.get())
+            user=self.role.get()
+            self.local.revoke(user)
+            record=self.settings.data['accounts'].get(user)
+            if record:
+                record.pop('lan_code',None)
+                self.settings.save(accounts=self.settings.data['accounts'])
             self.info.configure(text=self.role.get()+' 등록 취소됨')
 
     def register(self):
@@ -150,8 +155,11 @@ class PairUI:
         user=self.role.get()
         record=self.settings.data['accounts'].get(user)
         if not record:return messagebox.showinfo('등록','앱 사용자 관리에서 ID와 암호를 등록하세요.')
+        if 'lan_code' not in record:
+            record={**record,'lan_code':secrets.token_urlsafe(24)}
+            self.settings.save(accounts={**self.settings.data['accounts'],user:record})
         self.display(self.local.pairing(user,record))
-        self.info.configure(text=f'{record["name"]} · 1회용 10분 · 앱에서 스캔 후 QR 숨기기')
+        self.info.configure(text=f'{record["name"]} · 개인 영구 코드 · 화면만 10분 후 닫힙니다.')
         self.timer=self.code.after(600000,self.hide)
 
     def display(self,payload):
@@ -161,7 +169,7 @@ class PairUI:
         self.code.configure(image=self.code.image)
 
     def start(self,ip):
-        self.local=LocalTLS(ip,journal_path=self.field.events.path)
+        self.local=LocalTLS(ip,journal_path=self.field.events.path,settings=self.settings)
         self.field.station=Station(f'{ip}:11443',self.local.token,self.local.context)
         self.field.station.worker.start()
         self.field.ws.configure(state='disabled')

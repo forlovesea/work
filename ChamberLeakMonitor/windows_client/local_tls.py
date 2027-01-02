@@ -1,4 +1,4 @@
-"""Short-lived, private LAN test service. No global trust or firewall changes."""
+"""Private LAN field service. No global trust or firewall changes."""
 import asyncio
 import base64
 import datetime
@@ -13,8 +13,11 @@ import threading
 import time
 
 import uvicorn
+from uvicorn.protocols.websockets.websockets_sansio_impl import WebSocketsSansIOProtocol
+from websockets.exceptions import InvalidState
 from .preferences import derive
 from .guest import Guests
+from ubuntu_server.app.setup import digest
 from cryptography import x509
 from cryptography.hazmat.primitives import hashes,serialization
 from cryptography.hazmat.primitives.asymmetric import ec
@@ -23,14 +26,31 @@ from ubuntu_server.app.lab import laboratory
 from ubuntu_server.app.mobile import issue,USERS
 
 
-def certificate(folder,ip):
+class LanSocket(WebSocketsSansIOProtocol):
+    def shutdown(self):
+        try:
+            super().shutdown()
+        except InvalidState:
+            # Peer initiated a close while Uvicorn was stopping the server.
+            if self.conn.state.name not in ('CLOSING','CLOSED'):raise
+            self.transport.close()
+
+
+def certificate(folder,ip,settings=None):
+    if settings:
+        saved=settings.data.get('lan_tls',{}).get(ip)
+        if saved:
+            pem,private=folder/'lan.pem',folder/'lan.key'
+            pem.write_bytes(saved['pem'].encode())
+            private.write_bytes(saved['key'].encode())
+            return pem,private,saved['der']
     now=datetime.datetime.now(datetime.timezone.utc)
     key=ec.generate_private_key(ec.SECP256R1())
     name=x509.Name([x509.NameAttribute(NameOID.COMMON_NAME,'Chamber LAN test')])
     cert=(x509.CertificateBuilder().subject_name(name).issuer_name(name)
           .public_key(key.public_key()).serial_number(x509.random_serial_number())
           .not_valid_before(now-datetime.timedelta(minutes=5))
-          .not_valid_after(now+datetime.timedelta(hours=24))
+          .not_valid_after(now+datetime.timedelta(days=3650))
           .add_extension(x509.SubjectAlternativeName([x509.IPAddress(ipaddress.IPv4Address(ip))]),False)
           .add_extension(x509.BasicConstraints(ca=False,path_length=None),True)
           .add_extension(x509.ExtendedKeyUsage([ExtendedKeyUsageOID.SERVER_AUTH]),False)
@@ -41,11 +61,14 @@ def certificate(folder,ip):
     with os.fdopen(os.open(private,os.O_WRONLY|os.O_CREAT|os.O_EXCL,0o600),'wb') as f:
         f.write(key.private_bytes(serialization.Encoding.PEM,serialization.PrivateFormat.PKCS8,
                                   serialization.NoEncryption()))
-    return pem,private,base64.b64encode(cert.public_bytes(serialization.Encoding.DER)).decode()
+    der=base64.b64encode(cert.public_bytes(serialization.Encoding.DER)).decode()
+    if settings:
+        settings.save(lan_tls={**settings.data.get('lan_tls',{}),ip:dict(pem=pem.read_text(),key=private.read_text(),der=der)})
+    return pem,private,der
 
 
 class LocalTLS:
-    def __init__(self,ip,port=11443,journal_path=None):
+    def __init__(self,ip,port=11443,journal_path=None,settings=None):
         addr=ipaddress.IPv4Address(ip)
         if not any(addr in ipaddress.ip_network(n) for n in ('10.0.0.0/8','172.16.0.0/12','192.168.0.0/16','127.0.0.0/8')):
             raise ValueError('private network required')
@@ -55,17 +78,29 @@ class LocalTLS:
         self.ip=ip
         self.temp=tempfile.TemporaryDirectory(prefix='chamber-lan-')
         folder=Path(self.temp.name)
-        self.phones=folder/'phones'
+        home=settings.path.parent/('lan-'+ip) if settings else folder
+        home.mkdir(exist_ok=True)
+        self.phones=home/'phones'
+        self.settings=settings
         self.token=secrets.token_urlsafe(32)
-        pem,private,self.der=certificate(folder,ip)
+        pem,private,self.der=certificate(folder,ip,settings)
         self.context=ssl.create_default_context(cafile=str(pem))
         self.socket=socket.socket()
         try:
             self.socket.bind((ip,port))
             self.port=self.socket.getsockname()[1]
-            backend=self.backend=laboratory(self.phones,self.token)
+            backend=self.backend=laboratory(self.phones,self.token,str(home/"sessions.sqlite") if settings else ":memory:")
             from .journal import mount
             self.names={}
+            if settings:
+                for user in USERS:
+                    record=settings.data['accounts'].get(user,{})
+                    if record.get('lan_code'):
+                        self.names[user]=record['name']
+                        code=issue(self.phones,user,personal=record['lan_code'],name=record['name'])
+                        self.pending[('Bearer '+code).encode()]=dict(slot=user,account=record,expires=float('inf'),tries=5,busy=False)
+                    elif (self.phones/user).exists():
+                        issue(self.phones,user,True)
             if journal_path is None:
                 from .field import Incidents
                 journal_path=folder/'log.sqlite'
@@ -97,7 +132,7 @@ class LocalTLS:
                         return await send({'type':'http.response.body','body':b''})
                 await backend(scope,receive,send)
 
-            config=uvicorn.Config(restricted,host=ip,port=self.port,ws='websockets-sansio',
+            config=uvicorn.Config(restricted,host=ip,port=self.port,ws=LanSocket,
                 lifespan='on',http='h11',loop='asyncio',log_config=None,access_log=False,
                 proxy_headers=False,ssl_certfile=str(pem),ssl_keyfile=str(private),
                 timeout_graceful_shutdown=2,ws_per_message_deflate=False,ws_max_size=262144)
@@ -127,7 +162,7 @@ class LocalTLS:
         auth=[v for k,v in headers if k==b'authorization']
         credentials=[v for k,v in headers if k==b'x-chamber-login']
         guests=self.backend.state.mobile.guests
-        if guests and len(auth)==1 and guests.matches(auth[0].decode('latin1')):return True
+        if guests and len(auth)==1 and guests.pending.get(digest(auth[0].decode('latin1')),0)>time.monotonic():return True
         if len(auth)!=1 or len(credentials)!=1 or len(credentials[0])>1024:return False
         row=self.pending.get(auth[0])
         if not row or row['expires']<=time.monotonic() or row['busy'] or row['tries']<=0:return False
@@ -140,7 +175,7 @@ class LocalTLS:
             check=await asyncio.to_thread(derive,password,record['salt'])
             if self.pending.get(auth[0]) is not row or not secrets.compare_digest(check,record['check']):
                 return False
-            self.pending.pop(auth[0])
+            row['tries']=5
             return True
         except ValueError:
             return False
@@ -150,12 +185,13 @@ class LocalTLS:
     def _issue(self,user,revoke=False,account=None):
         # Serialize replacement with the relay's synchronous registration reads.
         async def update():
-            code=issue(self.phones,user,revoke)
+            code=issue(self.phones,user,revoke,personal=None if revoke else account.setdefault('lan_code',secrets.token_urlsafe(24)),
+                       name=None if revoke else account['name'])
             self.pending={k:v for k,v in self.pending.items() if v['slot']!=user}
             if not revoke:
                 self.names[user]=account["name"]
                 self.pending[('Bearer '+code).encode()]=dict(slot=user,account=account,
-                    expires=time.monotonic()+600,tries=5,busy=False)
+                    expires=float('inf'),tries=5,busy=False)
             return code
         return asyncio.run_coroutine_threadsafe(update(),self.loop).result(timeout=3)
 
@@ -166,7 +202,7 @@ class LocalTLS:
                 sessions.guests=None
                 return None
             if sessions.guests is None:sessions.guests=Guests()
-            return '|'.join(('CLM9',self.ip,sessions.guests.code,self.der,'shared'))
+            return '|'.join(('CLM9',self.ip,sessions.guests.issue(),self.der,'shared'))
         return asyncio.run_coroutine_threadsafe(change(),self.loop).result(timeout=3)
 
     def pairing(self,user,account):

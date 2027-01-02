@@ -1,4 +1,5 @@
-"""Opt-in read-only mobile API. Provision one short-lived code per phone locally."""
+"""Short-lived access, with revocable persistent registration for field users."""
+import re
 import argparse
 import asyncio
 import json
@@ -18,13 +19,26 @@ ACCESS = 900
 REFRESH = 30 * 86400
 
 
-def issue(directory, user, revoke=False):
+FOREVER=253402300799
+
+
+def issue(directory, user, revoke=False, *, personal=None, name=None):
     if user not in USERS:
         raise ValueError('Unknown user')
     directory.mkdir(mode=0o700, exist_ok=True)
-    code = secrets.token_urlsafe(24)
+    if personal is not None:
+        if not isinstance(personal,str) or not re.fullmatch('[A-Za-z0-9_-]{32}',personal) or not isinstance(name,str) or not re.fullmatch('[A-Za-z0-9_.-]{1,32}',name):
+            raise ValueError('Invalid personal registration')
+        try:
+            existing=json.loads((directory/user).read_text())
+        except FileNotFoundError:
+            existing={}
+        if existing.get('personal') and existing.get('enrollment')==digest(personal) and existing.get('name')==name:
+            return personal
+    code = personal or secrets.token_urlsafe(24)
     record = dict(epoch=secrets.token_hex(16), until=int(time.time())+600,
                   enrollment=None if revoke else digest(code))
+    if personal:record.update(personal=True,name=name,until=FOREVER)
     path = directory / user
     temp = directory / (user + '.' + secrets.token_hex(8))
     with os.fdopen(os.open(temp, os.O_CREAT | os.O_EXCL | os.O_WRONLY, 0o600), 'w') as f:
@@ -38,6 +52,7 @@ class Sessions:
         self.directory = directory
         self.store = store
         self.lock = asyncio.Lock()
+        self.field=False
         self.rows = {}
         self.guests = None  # enabled only by the local Windows TLS gateway
 
@@ -73,7 +88,7 @@ class Sessions:
                 for user in USERS:
                     reg = self.registration(user)
                     if reg.get('enrollment') == code and reg['until'] > now and (
-                            self.rows.get(user, {}).get('epoch') != reg['epoch']):
+                            reg.get('personal') or self.rows.get(user, {}).get('epoch') != reg['epoch']):
                         break
                 else:
                     raise HTTPException(401)
@@ -83,12 +98,22 @@ class Sessions:
                 prev = self.rows[user]
                 epoch, expiry = prev['epoch'], prev['refresh_until']
             access, refresh = secrets.token_urlsafe(32), secrets.token_urlsafe(32)
+            persistent=self.field or self.registration(user).get('personal')
+            if persistent:
+                expiry=FOREVER
+                # Retain the device credential if the response is lost during sleep.
+                if not enroll:refresh=header[7:]
             row = dict(epoch=epoch, access=digest(access), refresh=digest(refresh),
                        access_until=min(now+ACCESS, expiry), refresh_until=expiry)
+            extra={}
+            if persistent:
+                monitor=secrets.token_urlsafe(32)
+                row.update(monitor=digest(monitor),monitor_until=expiry)
+                extra=dict(monitor_token=monitor,server_ms=int(time.time()*1000))
             await self.store.save(('mobile', user, row))
             self.rows[user] = row
             return dict(user=user, access_token=access, refresh_token=refresh,
-                        expires_in=row['access_until']-now, refresh_until=expiry)
+                        expires_in=row['access_until']-now, refresh_until=expiry,**extra)
 
 
 def mount(app):
@@ -96,7 +121,13 @@ def mount(app):
         obj = getattr(app.state, 'mobile', None)
         if obj is None:
             raise HTTPException(404)
+        obj.field=hasattr(app.state,'invite')
         return obj
+
+    def observe(header):
+        if header.startswith('Monitor '):
+            return sessions().identify('Bearer '+header[8:],'monitor')
+        return sessions().identify(header)
 
     @app.post(PREFIX+'/enroll')
     async def enroll(authorization: str = Header('')):
@@ -126,7 +157,7 @@ def mount(app):
 
     @app.get(PREFIX+'/events')
     async def events(authorization: str = Header('')):
-        sessions().identify(authorization)
+        observe(authorization)
         rows = sorted(app.state.relay.events.values(), key=lambda e:e['ts'], reverse=True)
         return dict(v=1, items=rows[:100])
 
@@ -137,7 +168,7 @@ def mount(app):
         q = asyncio.Queue(64)
         reader = None
         try:
-            sessions().identify(auth)
+            observe(auth)
             if len(relay.listeners) >= 20:
                 return await ws.close(code=1013)
             relay.listeners.add(q)
@@ -149,14 +180,14 @@ def mount(app):
                     if reader.result()['type'] != 'websocket.disconnect':
                         await ws.close(code=1008)
                     return
-                sessions().identify(auth)
+                observe(auth)
                 try:
                     msg = await asyncio.wait_for(q.get(), 2)
                 except asyncio.TimeoutError:
                     continue
                 if msg is None:
                     return await ws.close(code=1013)
-                sessions().identify(auth)
+                observe(auth)
                 if msg['type'] in ('state','incident','heartbeat'):
                     await asyncio.wait_for(ws.send_json(msg), 3)
         except HTTPException:

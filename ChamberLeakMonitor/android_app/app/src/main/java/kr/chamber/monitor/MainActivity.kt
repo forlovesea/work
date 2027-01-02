@@ -17,6 +17,12 @@ import androidx.compose.ui.unit.dp
 import kotlinx.coroutines.delay
 
 class MainActivity : ComponentActivity() {
+    override fun onResume() {
+        super.onResume()
+        if(!packageName.endsWith(".mock") && !SessionVault(this).registration()?.getOrNull(3).isNullOrBlank()){
+            runCatching { startForegroundService(android.content.Intent(this,LeakWatch::class.java)) }
+        }
+    }
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()

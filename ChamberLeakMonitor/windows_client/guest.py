@@ -1,1 +1,1 @@
-from ubuntu_server.app.guest import Guests
+from ubuntu_server.app.guest import Invitations as Guests

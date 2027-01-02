@@ -52,9 +52,11 @@ def test_delivery_audit(tk_cleanup,monkeypatch):
     root.withdraw()
     events=Incidents(':memory:')
     code='Q'*32
-    st=SimpleNamespace(host='relay.example.org:11443',connected=True,invite_ready=True,invites=queue.Queue(1))
+    st=SimpleNamespace(host='relay.example.org:11443',connected=True,personal=True,invite_ready=True,invites=queue.Queue(1))
     field=SimpleNamespace(station=st,events=events)
     config=SimpleNamespace(data=dict(accounts={'operator':dict(name='kim',email='kim@example.org')},smtp={'user':'fake'}))
+    config.save=lambda **kw:config.data.update(kw)
+    personal=[]
     box=Invitations(ttk.Notebook(root),field,config,qr,photo)
     monkeypatch.setattr('tkinter.messagebox.askyesno',lambda *a,**kw:True)
     monkeypatch.setattr('windows_client.invitations.valid_unlock',lambda v:True)
@@ -69,14 +71,18 @@ def test_delivery_audit(tk_cleanup,monkeypatch):
             box.select.current(index)
             box.start(mail)
             role,expiry,reply=st.invites.get_nowait()
-            assert role==('guest' if index else 'operator')
-            reply.put(code)
+            if index:assert role=='guest'
+            else:
+                assert role['slot']=='operator'
+                personal.append(role['code'])
+            reply.put(code if index else role['code'])
             until=time.monotonic()+4
             while box.busy and time.monotonic()<until:
                 root.update()
                 time.sleep(.01)
             assert not box.busy
         rows=list(events.db.execute('select * from delivery'))
+        assert personal[0]==personal[1] and personal[0] not in repr(rows)
         assert code not in repr(rows)
         assert sent==['kim@example.org','guest@example.org']
         assert {r[-1] for r in rows}>={'SMTP 접수','전송 실패','QR 표시'}

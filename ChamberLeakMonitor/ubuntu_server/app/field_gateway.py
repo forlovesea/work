@@ -45,13 +45,27 @@ def gateway(folder):
     app=laboratory(folder/'phones',key,str(folder/'field.sqlite'))
     path=folder/'journal.sqlite'
     app.state.field_audit=Audit(path)
-    journal.mount(app,path,{'operator':'operator'})
+    import json
+    names={role:json.loads((folder/'phones'/role).read_text()).get('name',role)
+           for role in USERS if (folder/'phones'/role).exists()}
+    journal.mount(app,path,names)
     guests=Invitations()
     def invite(role):
         if role=='guest':
             app.state.mobile.guests=guests
             return guests.issue()
-        return issue(folder/'phones',role)
+        if isinstance(role,dict):
+            slot=role.get('slot')
+            if slot not in USERS:raise ValueError()
+            if role.get('revoke') is True:
+                issue(folder/'phones',slot,True)
+                names.pop(slot,None)
+                return 'revoked'
+            if not role.get('code'):raise ValueError()
+            value=issue(folder/'phones',slot,personal=role['code'],name=role.get('name'))
+            names[slot]=role['name']
+            return value
+        return issue(folder/'phones',role,personal=secrets.token_urlsafe(24),name=role)
     app.state.invite=invite
     app.state.invite_generation=guests.generation
 
@@ -83,6 +97,7 @@ if __name__=='__main__':
     if args.action=='init':
         initialize(root)
     elif args.role:
-        print(issue(root/'phones',args.role,args.action=='revoke') or 'Revoked')
+        revoke=args.action=='revoke'
+        print(issue(root/'phones',args.role,revoke,personal=None if revoke else secrets.token_urlsafe(24),name=args.role) or 'Revoked')
     else:
         parser.error('Specify phone role')

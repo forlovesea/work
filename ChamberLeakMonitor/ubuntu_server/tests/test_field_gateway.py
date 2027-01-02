@@ -91,6 +91,47 @@ def test_invitation_once(tmp_path):
             assert reply['invite_generation'] and len(reply['code'])==32
             def enroll():return c.post('/mobile/v1/enroll',headers=auth(reply['code']))
             grant=enroll().json()
-            assert grant['user']==role and enroll().status_code==401
+            assert grant['user']==role
+            if role=='guest':assert enroll().status_code==401
+            else:grant=enroll().json()
             grants.append(auth(grant['access_token']))
         for header in grants:assert c.get('/mobile/v1/state',headers=header).status_code==200
+
+
+def test_permanent_field(tmp_path):
+    initialize(tmp_path)
+    def auth(key):return {'Authorization':'Bearer '+key}
+    key=(tmp_path/'station.key').read_text()
+    code='p'*32
+    data=dict(slot='operator',name='kim',code=code)
+    with TestClient(gateway(tmp_path)) as c:
+        with c.websocket_connect('/station/v1/ws/state',headers=auth(key)) as ws:
+            d=fixture('status')
+            d.update(mode='simulator',session_id=uid(),state_seq=0)
+            def send():
+                d['state_seq']+=1
+                d['ts']=d['power']['meter_observed_at']=utc()
+                ws.send_json(dict(status=d,bench=True,events=[],invite=data))
+                reply=ws.receive_json()
+                assert reply['personal_v']==1 and reply['code']==code
+            send()
+            first=c.post('/mobile/v1/enroll',headers=auth(code)).json()
+            send()
+            assert c.get('/mobile/v1/state',headers=auth(first['access_token'])).status_code==200
+    with TestClient(gateway(tmp_path)) as c:
+        token=auth(first['refresh_token'])
+        for _ in range(2):
+            session=c.post('/mobile/v1/refresh',headers=token).json()
+            assert session['refresh_token']==first['refresh_token'] and session['refresh_until']>10**11
+        monitor={'Authorization':'Monitor '+session['monitor_token']}
+        assert c.get('/mobile/v1/events',headers=monitor).status_code==200
+        assert c.get('/mobile/v1/bench',headers=monitor).status_code==401
+        with c.websocket_connect('/mobile/v1/ws/state',headers=monitor) as watch:
+            assert watch.receive_json()['type']=='state'
+        new=c.post('/mobile/v1/enroll',headers=auth(code)).json()
+        assert c.post('/mobile/v1/refresh',headers=token).status_code==401
+        assert c.get('/mobile/v1/events',headers=monitor).status_code==401
+        assert c.post('/mobile/v1/logout',headers=auth(new['access_token'])).status_code==200
+        assert c.post('/mobile/v1/enroll',headers=auth(code)).status_code==200
+        assert c.app.state.invite(dict(slot='operator',revoke=True))=='revoked'
+        assert c.post('/mobile/v1/enroll',headers=auth(code)).status_code==401

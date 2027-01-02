@@ -267,7 +267,7 @@ def main(test=False):
     icon=str(Path(__file__).with_name('drop.ico'))
     root.iconbitmap(default=icon)
     root.iconbitmap(icon)
-    root.title('Chamber Leak Monitor · 현장 v0.0.19')
+    root.title('Chamber Leak Monitor · 현장 v0.0.20')
     root.option_add('*Font','{Malgun Gothic} 11')
     from .ocean import apply_ocean
     apply_ocean(root)
@@ -473,7 +473,9 @@ def main(test=False):
 
 def smoke():
     import urllib.request
+    import gc
     main(test=True)
+    gc.collect()  # Dispose Tk callbacks on their owner thread before starting TLS.
     local=LocalTLS('127.0.0.1',0)
     try:
         endpoint=f'https://127.0.0.1:{local.port}/mobile/v1/enroll'
@@ -496,6 +498,8 @@ def smoke():
     panel.refresh(feed)
     assert panel.shutdown()
     root.destroy()
+    del panel,root
+    gc.collect()
     with ThreadingHTTPServer(('127.0.0.1',0),handler(feed)) as server:
         threading.Thread(target=server.serve_forever,daemon=True).start()
         address='http://%s:%s/'%server.server_address

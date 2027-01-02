@@ -20,17 +20,19 @@ async def exercise(server):
         return {'Authorization':'Bearer '+token}
     async with aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=server.context)) as http:
         qr=server.shared(True)
-        assert qr==server.shared(True) and qr.startswith('CLM9|') and qr.endswith('|shared')
+        assert qr.startswith('CLM9|') and qr.endswith('|shared')
         public=auth(qr.split('|')[2])
         private=auth(server.pairing('operator',account('alice','sample-only')).split('|')[2])
         assert (await http.post(base+'enroll',headers=private)).status==401
         private['X-Chamber-Login']=base64.b64encode(b'alice:sample-only').decode()
         owner=auth((await (await http.post(base+'enroll',headers=private)).json())['access_token'])
         phones=[]
-        for _ in range(5):
+        for i in range(5):
+            if i:public=auth(server.shared(True).split('|')[2])
             row=await (await http.post(base+'enroll',headers=public)).json()
             assert row['user']=='guest'
             phones.append(row)
+            assert (await http.post(base+'enroll',headers=public)).status==401
         assert len(set(p['access_token'] for p in phones))==5
         first=auth(phones[0]['access_token'])
         assert (await http.post(base+'logout',headers=first)).status==200

@@ -38,6 +38,7 @@ class Panel:
         self.next_fault=0
         self.keep_awake=False
         self.samples=self.events.recent()
+        self.closing=False
         self.busy=False
         page=ttk.Frame(book,padding=12)
         book.add(page,text=' P110M · 누수 모의 ')
@@ -198,7 +199,7 @@ class Panel:
 
     def link(self):
         if self.station:
-            self.station.stop.set()
+            self.station.request_stop()
             self.station=None
             self.ws.configure(text='WSS 연결')
             self.ws_status.configure(text='WSS 중지')
@@ -236,7 +237,7 @@ class Panel:
         if self.pending or self.busy:return
         if self.plug:
             self.disarm()
-            self.plug.stop.set()
+            self.plug.request_stop()
             self.plug=None
             self.connect.configure(text='조회 시작')
             self.result.configure(text='연결 종료 · 전원 유지')
@@ -258,7 +259,7 @@ class Panel:
         return p['quality']=='VALID' and (p['output'],target) in (('ON','OFF'),('OFF','ON'))
 
     def command(self,target,remote=None):
-        if self.busy or not self.ready(target):return
+        if self.closing or self.busy or not self.ready(target):return
         self.busy=True
         try:
             reason=(remote['reason'] if remote else self.reason.get()).strip()
@@ -306,6 +307,21 @@ class Panel:
         except (TypeError,ValueError,KeyError,AttributeError):
             pass
 
+    def collect_result(self):
+        if self.plug and not self.plug.results.empty():
+            key,result=self.plug.results.get_nowait()
+            self.complete(key,result)
+
+    def complete(self,key,result):
+        self.events.finish(key,result)
+        if self.remote:
+            self.remote.result=dict(command_id=key,state=result)
+            self.remote=None
+        self.pending=None
+        self.guest_pending=False
+        self.disarm()
+        self.result.configure(text=result)
+
     def refresh(self,feed):
         now=time.monotonic()
         changes=self.events.tick(now)
@@ -337,16 +353,7 @@ class Panel:
             self.list.delete(0,'end')
             for label in labels:self.list.insert('end',label)
             if selected in self.keys:self.list.selection_set(self.keys.index(selected))
-        if self.plug and not self.plug.results.empty():
-            key,result=self.plug.results.get_nowait()
-            self.events.finish(key,result)
-            if self.remote:
-                self.remote.result=dict(command_id=key,state=result)
-                self.remote=None
-            self.pending=None
-            self.guest_pending=False
-            self.disarm()
-            self.result.configure(text=result)
+        self.collect_result()
         p=self.plug.snapshot() if self.plug else EMPTY
         if self.plug and now-self.last_sample>=2:
             self.events.sample(p)
@@ -392,7 +399,7 @@ class Panel:
             self.ws_status.configure(text=self.station.status+' · 모의 누수 / 실제 P110M')
 
     def shutdown(self):
-        if self.pending or self.busy:
+        if not self.closing and (self.pending or self.busy):
             messagebox.showinfo('대기','전환 처리 결과를 확인한 뒤 종료하세요.')
             return False
         if self.station:self.station.stop.set()

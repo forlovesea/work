@@ -121,7 +121,10 @@ async def bench_once(device,target,allowed,record=None):
     return 'SUCCEEDED' if result[0]==target else 'FAILED'
 
 
-class Plug:
+from .shutdown import AsyncWorker
+
+
+class Plug(AsyncWorker):
     def __init__(self,ip,user,password):
         self.stop=threading.Event()
         self.permit=threading.Event()
@@ -129,7 +132,7 @@ class Plug:
         self.results=queue.Queue()
         self.sample=('UNKNOWN',None,'UNKNOWN',0,None,None)
         self.error=''
-        self.worker=threading.Thread(target=asyncio.run,args=(self.run(ip,user,password),),daemon=True)
+        self.worker=threading.Thread(target=asyncio.run,args=(self.supervise(self.run,ip,user,password),),daemon=True)
         self.worker.start()
 
     def snapshot(self):
@@ -195,4 +198,4 @@ class Plug:
         finally:
             if device:
                 with suppress(Exception):
-                    await device.disconnect()
+                    await asyncio.wait_for(device.disconnect(),2)

@@ -215,4 +215,8 @@ class LocalTLS:
         self.server.should_exit=True
         self.thread.join(4)
         self.socket.close()
+        if self.thread.is_alive():
+            self.server.force_exit=True
+            self.thread.join(1)
+        if self.thread.is_alive():raise TimeoutError('TLS shutdown timeout')
         self.temp.cleanup()

@@ -177,6 +177,7 @@ class Invitations:
             if role!='guest' and code!=request['code']:return finish('코드 불일치')
             if not code or not re.fullmatch('[A-Za-z0-9_-]{32}',code):return finish('발급 실패')
             line=f'CLMR1|{st.host}|{code}|{role}'
+            if getattr(self.field,'closing',False):return finish('종료로 전달 취소')
             if not mail:
                 win=tk.Toplevel(self.page)
                 if role!='guest':self.windows[role]=win

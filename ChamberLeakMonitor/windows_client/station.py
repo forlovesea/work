@@ -6,7 +6,10 @@ import aiohttp
 from .core import utc
 
 
-class Station:
+from .shutdown import AsyncWorker
+
+
+class Station(AsyncWorker):
     def __init__(self, host, token, context=True):
         if not re.fullmatch(r'[a-zA-Z0-9.-]+(:[0-9]{1,5})?',host) or not token:
             raise ValueError()
@@ -52,7 +55,10 @@ class Station:
                 capabilities=dict(real_power_enabled=False,allow_remote_on=False,power_meter=True)),frame)
 
     def run(self):
-        asyncio.run(self.loop())
+        try:asyncio.run(self.supervise(self.loop))
+        finally:
+            self.connected=False
+            self.invite_ready=False
 
     async def loop(self):
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as client:

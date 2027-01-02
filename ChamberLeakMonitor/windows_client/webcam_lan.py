@@ -120,6 +120,7 @@ class Feed:
         self.telemetry=None
         self.frame = None
         self.stop = threading.Event()
+        self.worker=None
         self.note = '카메라 연결 중'
 
     def network(self, ip, url):
@@ -129,6 +130,7 @@ class Feed:
                 self.note='C320WS · 연결 중'
                 with socket.create_connection((ip,554),timeout=3):
                     pass
+                if self.stop.is_set():break
                 cap=cv.VideoCapture(url,cv.CAP_FFMPEG,[
                     cv.CAP_PROP_OPEN_TIMEOUT_MSEC,5000,cv.CAP_PROP_READ_TIMEOUT_MSEC,3500])
                 if not cap.isOpened():
@@ -267,7 +269,7 @@ def main(test=False):
     icon=str(Path(__file__).with_name('drop.ico'))
     root.iconbitmap(default=icon)
     root.iconbitmap(icon)
-    root.title('Chamber Leak Monitor · 현장 v0.0.21')
+    root.title('Chamber Leak Monitor · 현장 v0.0.23')
     root.option_add('*Font','{Malgun Gothic} 11')
     from .ocean import apply_ocean
     apply_ocean(root)
@@ -422,11 +424,15 @@ def main(test=False):
             return
         feed=new
         target=feed.capture if source.startswith('USB') else feed.network
-        threading.Thread(target=target,args=args,daemon=True).start()
+        feed.worker=threading.Thread(target=target,args=args,daemon=True)
+        feed.worker.start()
         for item in (start_button,host,index,mode,*entries):
             item.configure(state='disabled')
 
     def refresh():
+        if field.closing:return
+        # Keep polling alive if a single preview frame or widget update fails.
+        root.after(150,refresh)
         if feed:
             frame=feed.current()
             if frame:
@@ -439,12 +445,64 @@ def main(test=False):
             diagnostic=f'{pair.local.ip}:11443 · {pair.local.mobile_status}' if pair.local else ('Ubuntu Relay · '+field.station.status if field.station else 'TLS 중지')
             status.configure(text=note+'\n'+diagnostic)
         field.refresh(feed)
-        root.after(150,refresh)
 
     start_button=ttk.Button(row,text='시작',style='Sea.TButton',command=start)
     start_button.pack(side='left',padx=5)
     ttk.Button(row,text='중지',command=stop).pack(side='left')
-    root.protocol('WM_DELETE_WINDOW',lambda:field.shutdown() and (stop(),root.destroy()))
+    from .shutdown import ExitSequence
+    from tkinter import font
+    book.insert(3,invites.page)
+    def exit_app():
+        if field.closing:return
+        sequence=ExitSequence(field,feed,pair.local,invites)
+        exit_button.configure(state='disabled',text='종료 중…')
+        # Hide auxiliary dialogs and keep the Tk event loop alive for queued results.
+        for child in root.winfo_children():
+            if isinstance(child,tk.Toplevel):child.withdraw()
+        cover=ttk.Frame(root,padding=24)
+        cover.place(x=0,y=0,relwidth=1,relheight=1)
+        cover.grab_set()
+        cover.focus_set()
+        card=ttk.Frame(cover)
+        card.place(relx=.5,rely=.5,anchor='center')
+        ttk.Label(card,text='감시 프로그램 종료 중',style='Heading.TLabel').pack(pady=10)
+        note=ttk.Label(card,text='새 제어 요청을 차단했습니다.')
+        note.pack(pady=8)
+        bar=ttk.Progressbar(card,mode='indeterminate',length=300)
+        bar.pack(pady=12)
+        bar.start(16)
+        def advance():
+            try:
+                progress=sequence.step()
+            except Exception:
+                import logging
+                logging.exception('Exit cleanup')
+                sequence.issues.append('cleanup error')
+                try:
+                    sequence.abort()
+                finally:
+                    root.destroy()
+                return
+            if sequence.done:
+                bar.stop()
+                root.destroy()
+            else:
+                note.configure(text=progress)
+                root.after(100,advance)
+        root.after(50,advance)
+
+    style=ttk.Style(root)
+    style.configure('Exit.TButton',background='#FBD0CD',foreground='#782D35',
+                    bordercolor='#E8B9B6',padding=(10,4))
+    style.map('Exit.TButton',background=[('pressed','#ECAAA8'),('active','#FFE1DE')])
+    exit_button=ttk.Button(root,text='프로그램 종료',style='Exit.TButton',command=exit_app)
+    exit_button.place(in_=book,relx=1,x=-6,y=5,anchor='ne')
+    root.protocol('WM_DELETE_WINDOW',exit_app)
+    root.update_idletasks()
+    tab_font=font.Font(root,font=style.lookup('TNotebook.Tab','font') or 'TkDefaultFont')
+    tabs_width=sum(tab_font.measure(book.tab(tab,'text'))+26 for tab in book.tabs())
+    root.minsize(tabs_width+exit_button.winfo_reqwidth()+20,book.winfo_reqheight()+12)
+    root.geometry(f'{max(root.winfo_reqwidth(),root.minsize()[0])}x{root.minsize()[1]}')
     refresh()
     if test:
         root.withdraw()
@@ -464,9 +522,12 @@ def main(test=False):
         assert pair.role.get()=='operator'
         settings.save(devices={'camera':'192.168.1.2'})
         assert Settings(settings.path).data==settings.data
+        assert book.tab(4,'text').strip()=='앱 사용자 관리'
+        exit_button.invoke()
+        exit_app()
+        root.mainloop()
+        assert field.closing
         temp.cleanup()
-        field.shutdown()
-        root.destroy()
         return
     root.mainloop()
 

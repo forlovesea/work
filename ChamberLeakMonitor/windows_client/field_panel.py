@@ -15,8 +15,8 @@ EMPTY=dict(output='UNKNOWN',watts=None,meter_quality='UNKNOWN',meter_observed_at
 
 
 POWER_COLORS={
-    'ON':('#BCEACB','#14532D','#E1F3E7'),
-    'OFF':('#FFC7C7','#821D2A','#FBE6E6'),
+    'ON':('#BCEACB','#14532D','#E5E7EB'),
+    'OFF':('#FFC7C7','#821D2A','#E5E7EB'),
     'UNKNOWN':('#E5E7EB','#374151','#E5E7EB'),
 }
 
@@ -78,7 +78,7 @@ class Panel:
         button(r,'긴급 조치',self.urgent)
         def power_button(target):
             fill,ink,muted=POWER_COLORS[target]
-            widget=tk.Button(r,text='전력 '+target,command=lambda:self.command(target),
+            widget=tk.Button(r,text='전원 '+target,command=lambda:self.command(target),
                 font=('Malgun Gothic',11,'bold'),width=9,pady=4,relief='flat',borderwidth=1,
                 bg=muted,fg=ink,activebackground=fill,activeforeground=ink,
                 disabledforeground='#667085',state='disabled',takefocus=True)
@@ -93,10 +93,13 @@ class Panel:
             ttk.Label(r,text=f'가상 S{i+1}').pack(side='left')
             for state,label in [('WET','누수 발생'),('DRY','누수 해제'),('UNKNOWN','미확인')]:
                 button(r,label,lambda n=i,v=state:self.sensor(n,v))
-        button(r,'둘 다 DRY',lambda:[self.sensor(i,'DRY') for i in range(2)])
+        button(r,'둘 다 정상',lambda:[self.sensor(i,'DRY') for i in range(2)])
         self.gates=ttk.Label(row(),wraplength=775,justify='left')
         self.gates.pack(side='left')
-        self.banner=ttk.Label(row(),text='센서 미확인')
+        r=row()
+        self.sensor_labels=[ttk.Label(r,font=('Malgun Gothic',10,'bold')) for _ in range(2)]
+        for label in self.sensor_labels:label.pack(side='left',padx=6)
+        self.banner=ttk.Label(r,text='센서 상태 미확인')
         self.banner.pack(side='left')
         self.list=tk.Listbox(page,height=4,exportselection=False)
         self.list.pack(fill='x')
@@ -226,7 +229,7 @@ class Panel:
         key=self.keys[idx[0]]
         (self.events.close if close else self.events.acknowledge)(key)
         if close and any(row[0]==key for row in self.events.open()):
-            self.result.configure(text='DRY 복구와 경보 확인 필요')
+            self.result.configure(text='정상 복구와 경보 확인 필요')
         else:
             self.result.configure(text='경보 종료됨' if close else '경보 확인됨')
 
@@ -285,6 +288,8 @@ class Panel:
             if not remote:self.reason.delete(0,'end')
             self.guest_pending=bool(remote and remote['actor']=='guest')
             self.pending=key
+            for button in (self.on,self.off):
+                button.configure(state='disabled',bg='#E5E7EB')
             self.remote=self.station if remote else None
             self.plug.permit.set()
             self.plug.commands.put_nowait((key,target,expires))
@@ -362,8 +367,11 @@ class Panel:
             self.draw()
         if p['output']=='UNKNOWN':
             self.disarm()
+        available=None
+        if not (self.busy or self.pending or self.closing) and p['quality']=='VALID':
+            available={'ON':'OFF','OFF':'ON'}.get(p['output'])
         for b,t in ((self.on,'ON'),(self.off,'OFF')):
-            enabled=self.ready(t) and not self.busy
+            enabled=t==available
             b.configure(state='normal' if enabled else 'disabled',bg=POWER_COLORS[t][0 if enabled else 2])
         watts=p['watts'] if p['watts'] is not None else '--'
         output=p['output']
@@ -372,7 +380,10 @@ class Panel:
         self.meter.configure(text=f"{watts} W   /   {p['meter_quality']}   "+(self.plug.error if self.plug else ''))
         self.detail.configure(text=f"마지막 유효 측정   {p['last_watts'] if p['last_watts'] is not None else '--'} W   {p['meter_observed_at'] or ''}")
         s=self.events.state
-        self.banner.configure(text=('감시 장애 · ' if fault else '')+f'모의 S1 {s[0]}    S2 {s[1]}    미종료 {len(rows)}건   /   누수와 수동 전원 제어 독립',
+        for i,label in enumerate(self.sensor_labels):
+            name,color={'DRY':('정상','#167548'),'WET':('누수 발생','#B3261E')}.get(s[i],('센서 상태 미확인','#AB5100'))
+            label.configure(text=f'모의 S{i+1}  {name}',foreground=color)
+        self.banner.configure(text=('감시 장애 · ' if fault else '')+f'미종료 {len(rows)}건   /   누수와 수동 전원 제어 독립',
                               foreground='#b3261e' if fault or rows or 'WET' in s else '#164e63')
         frame=feed.current() if feed else None
         common=[]
@@ -382,14 +393,14 @@ class Panel:
         remote=common.copy()
         if not self.allow.get():remote.append('원격 직접 제어 허용 체크')
         if not self.station or not self.station.connected:remote.append('TLS 연결 대기')
-        local=' · '.join(common) or '사유 입력 후 ON/OFF · 실제 전원 전환'
+        local=' · '.join(common) or (f'전원 {available} 가능 · 사유 입력 후 실제 전원 전환' if available else '전원 확인 중')
         self.gates.configure(text=local+'\n원격  '+(' · '.join(remote) or '요청 수신 가능'))
         if feed:
             feed.telemetry=(now,json.dumps(dict(sensors=s,power=p,alarms=labels[:20],count=len(rows),samples=[x[1] for x in self.samples[-90:]])).encode())
         if self.station:
             st=self.station
             st.blockers={'common':' · '.join(remote),'on':''}
-            st.bench=not remote and (self.ready('OFF') or self.ready('ON'))
+            st.bench=not remote and available is not None
             if not self.busy and not st.incoming.empty():
                 cmd=st.incoming.get_nowait()
                 self.banner.after_idle(self.receive,st,cmd)

@@ -4,6 +4,15 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class ControlGateTest {
+    @org.junit.Test fun labelsAndActions(){
+        assertEquals("정상",sensorLabel("DRY"))
+        assertEquals("누수 발생",sensorLabel("WET"))
+        assertEquals("센서 상태 미확인",sensorLabel("UNKNOWN"))
+        for(now in listOf("ON","OFF","UNKNOWN","")) {
+            assertEquals(null,availablePower(now,true))
+            assertEquals(mapOf("ON" to "OFF","OFF" to "ON")[now],availablePower(now,false))
+        }
+    }
     @Test fun lockAlarmOnlyForCurrentEvents(){
         val t="2027-01-02T15:00:00.123456Z"
         val now=java.time.Instant.parse(t).toEpochMilli()

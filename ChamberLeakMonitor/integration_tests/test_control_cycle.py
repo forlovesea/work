@@ -48,7 +48,10 @@ def test_panel_cycle(monkeypatch):
         assert ui.allow.get()
         ui.refresh(feed)
         assert ui.off.cget('state')=='normal' and ui.on.cget('state')=='disabled'
+        assert ui.on.cget('text')=='전원 ON' and ui.off.cget('text')=='전원 OFF'
+        assert ui.on.cget('bg')=='#E5E7EB'
         assert ui.off.cget('bg')=='#FFC7C7'
+        assert '센서 상태 미확인' in ui.sensor_labels[0].cget('text')
         assert not st.blockers['on']
         ui.off.invoke()
         assert plug.commands.empty()
@@ -59,6 +62,7 @@ def test_panel_cycle(monkeypatch):
         for i in (0,1):
             ui.events.request(i,'DRY',time.monotonic()-4)
         ui.refresh(feed)
+        assert all('정상' in label.cget('text') for label in ui.sensor_labels)
         for button,desired in [(ui.off,'OFF'),(ui.on,'ON')]:
             assert button.cget('state')=='normal' and st.bench
             ui.urgent()
@@ -104,6 +108,7 @@ def test_panel_cycle(monkeypatch):
         monkeypatch.setattr(ui.banner,'bell',lambda:bells.append(1))
         ui.events.request(0,'WET',time.monotonic()-1)
         ui.refresh(feed)
+        assert '누수 발생' in ui.sensor_labels[0].cget('text')
         assert not st.blockers['on'] and ui.on.cget('state')=='disabled'
         assert ui.events.open() and len(bells)==1
         ui.refresh(feed)

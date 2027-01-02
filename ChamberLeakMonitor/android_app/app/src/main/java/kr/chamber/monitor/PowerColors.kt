@@ -13,8 +13,8 @@ import androidx.compose.ui.unit.dp
 internal data class PowerColors(val fill:Color,val ink:Color,val muted:Color)
 
 internal fun powerColors(output:String)=when(output){
-    "ON" -> PowerColors(Color(0xFFBCEACB),Color(0xFF14532D),Color(0xFFE1F3E7))
-    "OFF" -> PowerColors(Color(0xFFFFC7C7),Color(0xFF821D2A),Color(0xFFFBE6E6))
+    "ON" -> PowerColors(Color(0xFFBCEACB),Color(0xFF14532D),Color(0xFFE5E7EB))
+    "OFF" -> PowerColors(Color(0xFFFFC7C7),Color(0xFF821D2A),Color(0xFFE5E7EB))
     else -> PowerColors(Color(0xFFE5E7EB),Color(0xFF374151),Color(0xFFE5E7EB))
 }
 

@@ -229,7 +229,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
         OceanPanel(MaterialTheme.colorScheme.primaryContainer){
-            Text("챔버 누수 감시   v0.0.24",style=MaterialTheme.typography.headlineSmall)
+            Text("챔버 누수 감시   v0.0.25",style=MaterialTheme.typography.headlineSmall)
             Text(status)
         }
         if(active && connectionIssue.isNotEmpty()){
@@ -295,12 +295,16 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
         } else {
             val d=state?.optJSONObject("data")
             OceanPanel{
-            Text(if(online) "CHAMBER 01  /  "+d?.optString("mode") else "OFFLINE · 상태 미확인")
+            Text(if(online) "CHAMBER 01  /  "+d?.optString("mode") else "오프라인 · 센서 상태 미확인")
             if(online && d!=null) OutlinedButton(onClick={video=!video}){Text(if(video)"영상 닫기" else "실시간 영상 보기")}
             if(online && d!=null) {
                 for(id in listOf("S1","S2")){
                     val value=d.getJSONObject("sensors").getJSONObject(id).getString("state")
-                    Text("$id     $value",color=if(value=="WET")MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface,
+                    Text("$id     "+sensorLabel(value),color=androidx.compose.ui.graphics.Color(when(value){
+                        "DRY" -> 0xFF167548
+                        "WET" -> 0xFFB3261E
+                        else -> 0xFFAB5100
+                    }),
                         style=MaterialTheme.typography.headlineMedium)
                 }
                 val p=d.getJSONObject("power")

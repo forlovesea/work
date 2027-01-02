@@ -101,15 +101,16 @@ internal fun leakLabel(type:String)=when(type){
             data?.optJSONObject("power")?.optString("output").orEmpty())
     }
     val outputNow=data?.optJSONObject("power")?.optString("output").orEmpty()
-    fun permitted(action:String)=block==null && !sending && oppositePower(outputNow,action)
+    val available=availablePower(outputNow,block!=null || sending)
+    fun permitted(action:String)=available==action
     val ready=permitted(desired)
-    Text(block ?: "누수 경보와 별개로 실제 전원이 전환됩니다")
+    Text(block ?: available?.let { "전원 $it 가능 · 누수 경보와 별개로 실제 전원이 전환됩니다" } ?: "전원 확인 중")
     if(controller && user=="guest"){
         OutlinedTextField(author,{author=it.take(32)},label={Text("공용 사용자 이름 (필수)")},singleLine=true)
     }
     Row(horizontalArrangement=Arrangement.spacedBy(10.dp)){
         for(action in listOf("OFF","ON")){
-            Button(colors=powerButtonColors(action),enabled=permitted(action),onClick={desired=action;reason=""}){Text("전력 $action")}
+            Button(colors=powerButtonColors(action),enabled=permitted(action),onClick={desired=action;reason=""}){Text("전원 $action")}
         }
     }
     var reviewing by remember(desired){mutableStateOf(false)}

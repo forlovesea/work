@@ -73,7 +73,8 @@ async function telemetry(){
   g.beginPath();g.strokeStyle='#67ebcd';g.lineWidth=2;
   a.forEach((v,i)=>{if(v!=null)g[a[i-1]==null?'moveTo':'lineTo'](50+595*i/Math.max(a.length-1,1),95-85*v/peak)});g.stroke();
   panel.style.color=d.sensors.includes('WET')||d.count?'#ff938b':'#e7f3ff';
-  panel.textContent=['모의 센서   S1 '+d.sensors[0]+'  ·  S2 '+d.sensors[1],
+  const label=v=>v==='DRY'?'정상':v==='WET'?'누수 발생':'센서 상태 미확인';
+  panel.textContent=['모의 센서   S1 '+label(d.sensors[0])+'  ·  S2 '+label(d.sensors[1]),
    'P110M  '+p.output+'   '+(p.watts??'--')+' W   '+p.meter_quality,
    '미종료 알람 '+d.count+'건',...d.alarms.slice(0,3)].join('\n');
  }catch(e){graph.hidden=true;panel.textContent='상태 수신 끊김 · 확인 필요'}
@@ -269,7 +270,7 @@ def main(test=False):
     icon=str(Path(__file__).with_name('drop.ico'))
     root.iconbitmap(default=icon)
     root.iconbitmap(icon)
-    root.title('Chamber Leak Monitor · 현장 v0.0.23')
+    root.title('Chamber Leak Monitor · 현장 v0.0.25')
     root.option_add('*Font','{Malgun Gothic} 11')
     from .ocean import apply_ocean
     apply_ocean(root)

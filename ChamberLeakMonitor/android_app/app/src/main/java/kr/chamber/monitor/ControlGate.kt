@@ -13,4 +13,17 @@ internal fun controlBlock(user:String, enabled:Boolean, video:Boolean, pending:B
     else -> null
 }
 
-internal fun oppositePower(now:String,action:String) = (now=="ON" && action=="OFF") || (now=="OFF" && action=="ON")
+internal fun sensorLabel(value:String)=when(value){
+    "DRY" -> "정상"
+    "WET" -> "누수 발생"
+    else -> "센서 상태 미확인"
+}
+
+internal fun availablePower(output:String,blocked:Boolean):String? = when {
+    blocked -> null
+    output=="ON" -> "OFF"
+    output=="OFF" -> "ON"
+    else -> null
+}
+
+internal fun oppositePower(now:String,action:String) = availablePower(now,false)==action

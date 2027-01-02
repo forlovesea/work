@@ -100,10 +100,24 @@ def test_panel_cycle(monkeypatch):
             assert st.result==dict(command_id=key,state='SUCCEEDED')
             ui.receive(st,cmd)
             assert plug.commands.empty()
+        bells=[]
+        monkeypatch.setattr(ui.banner,'bell',lambda:bells.append(1))
         ui.events.request(0,'WET',time.monotonic()-1)
         ui.refresh(feed)
         assert not st.blockers['on'] and ui.on.cget('state')=='disabled'
-        assert ui.events.open()
+        assert ui.events.open() and len(bells)==1
+        ui.refresh(feed)
+        assert len(bells)==1
+        ui.next_warning=0
+        ui.refresh(feed)
+        assert len(bells)==2
+        st.connected=False
+        ui.last_healthy=time.monotonic()-31
+        ui.refresh(feed)
+        assert len(bells)==3 and ui.next_fault>time.monotonic()
+        st.connected=True
+        ui.refresh(feed)
+        assert ui.next_fault==0
         for target in ('OFF','ON'):
             ui.urgent()
             ui.command(target)

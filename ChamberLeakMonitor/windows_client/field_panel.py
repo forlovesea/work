@@ -33,6 +33,10 @@ class Panel:
         self.last_offer=0
         self.remote=None
         self.last_sample=0
+        self.next_warning=0
+        self.last_healthy=time.monotonic()
+        self.next_fault=0
+        self.keep_awake=False
         self.samples=self.events.recent()
         self.busy=False
         page=ttk.Frame(book,padding=12)
@@ -305,8 +309,25 @@ class Panel:
     def refresh(self,feed):
         now=time.monotonic()
         changes=self.events.tick(now)
-        if any(v=='WET' for _,v in changes):self.banner.bell()
         rows=self.events.open()
+        # Require explicit acknowledgement for the local reminder, even after restart.
+        if any(v=='WET' for _,v in changes) or (now>=self.next_warning and any(not ack and not rec for _,_,_,ack,rec in rows)):
+            self.banner.bell()
+            self.next_warning=now+30
+        active=bool(self.station or feed)
+        if active!=self.keep_awake and os.name=='nt' and self.events.path!=':memory:':
+            import ctypes
+            flags=0x80000000 | int(active)
+            if ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint32(flags)):
+                self.keep_awake=active
+        if not active or (self.station and self.station.connected and 'UNKNOWN' not in self.events.state):
+            self.last_healthy=now
+            self.next_fault=0
+        fault=active and now-self.last_healthy>=30
+        if fault and now>=self.next_fault:
+            self.banner.bell()
+            with self.events.db:self.events.log('WATCH: sensor or WSS unavailable')
+            self.next_fault=now+300
         labels=[f'#{k} {s}  {ts}   '+('RECOVERED' if rec else 'OPEN')+('_ACKED' if ack else '_UNACKED')
                 for k,s,ts,ack,rec in rows]
         if tuple(labels)!=self.list.get(0,'end'):
@@ -344,8 +365,8 @@ class Panel:
         self.meter.configure(text=f"{watts} W   /   {p['meter_quality']}   "+(self.plug.error if self.plug else ''))
         self.detail.configure(text=f"마지막 유효 측정   {p['last_watts'] if p['last_watts'] is not None else '--'} W   {p['meter_observed_at'] or ''}")
         s=self.events.state
-        self.banner.configure(text=f'모의 S1 {s[0]}    S2 {s[1]}    미종료 {len(rows)}건   /   누수와 수동 전원 제어 독립',
-                              foreground='#b3261e' if rows or 'WET' in s else '#164e63')
+        self.banner.configure(text=('감시 장애 · ' if fault else '')+f'모의 S1 {s[0]}    S2 {s[1]}    미종료 {len(rows)}건   /   누수와 수동 전원 제어 독립',
+                              foreground='#b3261e' if fault or rows or 'WET' in s else '#164e63')
         frame=feed.current() if feed else None
         common=[]
         if not self.plug:common.append('P110M 조회 시작')
@@ -378,5 +399,8 @@ class Panel:
         if self.plug:
             self.disarm()
             self.plug.stop.set()
+        if self.keep_awake:
+            import ctypes
+            ctypes.windll.kernel32.SetThreadExecutionState(ctypes.c_uint32(0x80000000))
         self.events.db.close()
         return True

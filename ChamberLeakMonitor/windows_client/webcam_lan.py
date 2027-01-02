@@ -267,7 +267,7 @@ def main(test=False):
     icon=str(Path(__file__).with_name('drop.ico'))
     root.iconbitmap(default=icon)
     root.iconbitmap(icon)
-    root.title('Chamber Leak Monitor · 현장 v0.0.20')
+    root.title('Chamber Leak Monitor · 현장 v0.0.21')
     root.option_add('*Font','{Malgun Gothic} 11')
     from .ocean import apply_ocean
     apply_ocean(root)

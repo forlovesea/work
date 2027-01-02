@@ -227,7 +227,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
         OceanPanel(MaterialTheme.colorScheme.primaryContainer){
-            Text("챔버 누수 감시   v0.0.20",style=MaterialTheme.typography.headlineSmall)
+            Text("챔버 누수 감시   v0.0.21",style=MaterialTheme.typography.headlineSmall)
             Text(status)
         }
         if(active && connectionIssue.isNotEmpty()){
@@ -236,7 +236,18 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
         }
         if(!notifications) OutlinedButton(onClick={permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}){Text("WSS 누수 알림 허용")}
         if(watchError.isNotEmpty())Text(watchError)
-        if(active)Text("개인 등록은 자동 복구됩니다. 잠금 중 감시 상태는 휴대전화 알림창에서 확인하세요.")
+        if(active){
+            val nm=context.getSystemService(android.app.NotificationManager::class.java)
+            val quiet=remember(age/10000,notifications){listOf("critical_v21","leak_test_v1").any { id->
+                nm.getNotificationChannel(id)?.let { it.importance<android.app.NotificationManager.IMPORTANCE_HIGH || it.sound==null }==true
+            }}
+            if(!nm.areNotificationsEnabled() || quiet){
+                Text("경보음 설정 확인 필요 · 알림 허용 및 소리를 확인하세요.",color=MaterialTheme.colorScheme.error)
+                OutlinedButton(onClick={context.startActivity(android.content.Intent(android.provider.Settings.ACTION_APP_NOTIFICATION_SETTINGS)
+                    .putExtra(android.provider.Settings.EXTRA_APP_PACKAGE,context.packageName))}){Text("알림 설정 열기")}
+            }
+            Text("개인 감시 · 누수 미복구 시 1분 간격 경보 · 30초 이상 센서 미확인 시 장애 알림")
+        }
         if(active)Text((if(cert.isEmpty())"Ubuntu Relay  " else "현장 TLS  ")+host)
         if(!active){
             Button(onClick={

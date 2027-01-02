@@ -1,0 +1,20 @@
+[Unit]
+Description=Chamber independent leak and telemetry watchdog
+After=network-online.target
+StartLimitIntervalSec=0
+
+[Service]
+User=chamberrelay
+Group=chamberrelay
+ExecStart=/opt/chamber-relay/venv/bin/python -Bu /opt/chamber-field/field_watch.py run
+Restart=always
+RestartSec=5
+UMask=0077
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ReadWritePaths=/var/lib/chamber-field
+
+[Install]
+WantedBy=multi-user.target

@@ -11,6 +11,37 @@ import java.time.Instant
 /** Independent alarm-only connection. Never refreshes or controls the plug. */
 class LeakWatch:Service(){
     private val scope=CoroutineScope(SupervisorJob()+Dispatchers.IO)
+    private fun now()=android.os.SystemClock.elapsedRealtime()
+    private val policy=WatchPolicy(now())
+    override fun onCreate(){
+        super.onCreate()
+        manager.createNotificationChannel(NotificationChannel("critical_v21","누수 반복 및 감시 장애",NotificationManager.IMPORTANCE_HIGH).apply {
+            enableVibration(true)
+        })
+        scope.launch {
+            val shown=mutableSetOf<Int>()
+            while(isActive){
+                delay(1000)
+                synchronized(policy){
+                    val time=now()
+                    if(!policy.lost(time) && shown.remove(80))manager.cancel(80)
+                    for(i in 1..2)if("S$i" !in policy.wet && shown.remove(80+i))manager.cancel(80+i)
+                    for(id in policy.warnings(time)){
+                        val loss=id=="LOSS"
+                        val title=if(loss)"감시 장애 · 30초 이상 상태 미확인" else "$id 모의 누수 · 복구 미확인"
+                        val open=PendingIntent.getActivity(this@LeakWatch,0,Intent(this@LeakWatch,MainActivity::class.java)
+                            .addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),PendingIntent.FLAG_IMMUTABLE)
+                        val number=if(loss)80 else 80+id.last().digitToInt()
+                        shown.add(number)
+                        manager.notify(number,
+                            Notification.Builder(this@LeakWatch,"critical_v21").setSmallIcon(android.R.drawable.ic_dialog_alert)
+                                .setContentTitle(title).setContentText("현장 확인 필요 · 마지막 상태와 연결을 확인하세요.")
+                                .setContentIntent(open).setCategory(Notification.CATEGORY_ALARM).setOngoing(true).build())
+                    }
+                }
+            }
+        }
+    }
     private var job:Job?=null
     @Volatile private var current=""
     private val manager by lazy { getSystemService(NotificationManager::class.java) }
@@ -57,7 +88,18 @@ class LeakWatch:Service(){
                         while(isActive){
                             val msg=JSONObject(withTimeoutOrNull(25000){inbox.receive()} ?: error("timeout"))
                             if(msg.optString("type")=="state"){
-                                show(if(msg.optBoolean("online"))"감시 연결됨" else "현장 오프라인 · 송출 확인 필요")
+                                val d=msg.optJSONObject("data")
+                                val online=msg.optBoolean("online") && d?.optString("sensor_link")=="ONLINE"
+                                val sensors=listOf("S1","S2").associateWith {
+                                    d?.optJSONObject("sensors")?.optJSONObject(it)?.optString("state").orEmpty()
+                                }
+                                synchronized(policy){policy.state(now(),online,sensors)}
+                                show(when{
+                                    !online -> "현장 오프라인 · 송출 확인 필요"
+                                    "WET" in sensors.values -> "모의 누수 감지 · 현장 확인 필요"
+                                    sensors.values.any { it!="DRY" } -> "센서 미확인 · 점검 필요"
+                                    else -> "감시 연결됨 · 모의 센서 정상"
+                                })
                             }
                             if(!synced){
                                 client.newCall(auth("events")).execute().use { response->
@@ -94,5 +136,18 @@ class LeakWatch:Service(){
         }
         return START_STICKY
     }
-    override fun onDestroy(){scope.cancel();super.onDestroy()}
+    override fun onDestroy(){
+        scope.cancel()
+        for(i in 80..82)manager.cancel(i)
+        super.onDestroy()
+    }
+}
+
+class WatchRestart:android.content.BroadcastReceiver(){
+    override fun onReceive(context:android.content.Context,intent:Intent){
+        if(intent.action !in listOf(Intent.ACTION_BOOT_COMPLETED,Intent.ACTION_MY_PACKAGE_REPLACED))return
+        if(!SessionVault(context).registration()?.getOrNull(3).isNullOrBlank()){
+            runCatching { context.startForegroundService(Intent(context,LeakWatch::class.java)) }
+        }
+    }
 }

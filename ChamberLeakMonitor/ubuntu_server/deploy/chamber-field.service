@@ -1,0 +1,22 @@
+[Unit]
+Description=Chamber field WSS gateway
+After=network-online.target
+
+[Service]
+Type=simple
+User=chamberrelay
+Group=chamberrelay
+WorkingDirectory=/opt/chamber-field/ubuntu_server
+Environment=PYTHONDONTWRITEBYTECODE=1
+ExecStart=/opt/chamber-relay/venv/bin/python -m uvicorn app.field_gateway:factory --factory --host 127.0.0.1 --port 18765 --workers 1 --ws-max-size 262144 --ws-max-queue 4 --ws-per-message-deflate false --no-access-log --no-proxy-headers
+Restart=on-failure
+RestartSec=5
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/chamber-field
+UMask=0077
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,74 @@
+from contextlib import ExitStack
+from fastapi.testclient import TestClient
+from app.field_gateway import gateway,initialize
+from app.mobile import USERS,issue
+from app.relay import utc,uid
+from mobile_probe import fixture
+
+
+def test_five_field_phones(tmp_path):
+    initialize(tmp_path)
+    station=(tmp_path/'station.key').read_text()
+    def auth(key):
+        return {'Authorization':'Bearer '+key}
+    with TestClient(gateway(tmp_path)) as c, ExitStack() as stack:
+        assert c.get('/field-health').json()==dict(ok=True,online=False)
+        users=[]
+        streams=[]
+        videos=[]
+        for role in USERS:
+            code=issue(tmp_path/'phones',role)
+            grant=c.post('/mobile/v1/enroll',headers=auth(code)).json()
+            hdr=auth(grant['access_token'])
+            users.append(hdr)
+            streams.append(stack.enter_context(c.websocket_connect('/mobile/v1/ws/state',headers=hdr)))
+            assert not streams[-1].receive_json()['online']
+            videos.append(stack.enter_context(c.websocket_connect('/mobile/v1/ws/video',headers=hdr)))
+        ws=stack.enter_context(c.websocket_connect('/station/v1/ws/state',headers=auth(station)))
+        d=fixture('status')
+        d.update(mode='simulator',session_id=uid(),state_seq=0)
+        d['camera']['state']='ONLINE'
+        d['power'].update(output='ON',quality='VALID',watts=7.2,meter_quality='VALID')
+        def report(event=None,result=None):
+            d['state_seq']+=1
+            d['ts']=d['power']['meter_observed_at']=utc()
+            ws.send_json(dict(status=d,bench=True,events=[event] if event else [],result=result))
+            reply=ws.receive_json()
+            assert reply['video']
+            frame=bytes.fromhex('ffd8ffd9')
+            ws.send_bytes(frame)
+            for phone,video in zip(streams,videos):
+                msg=phone.receive_json()
+                while msg['type']!='state' or not msg['online']:msg=phone.receive_json()
+                assert msg['data']['power']['watts']==7.2
+                assert video.receive_bytes()==frame
+                if event:
+                    assert reply['stored']==[event['event_id']]
+                    msg=phone.receive_json()
+                    while msg['type']!='incident':msg=phone.receive_json()
+                    assert msg['data']['event_id']==event['event_id']
+            return reply.get('command')
+        report()
+        for sensor in ('S1','S2'):
+            for wet in (True,False):
+                d['sensors'][sensor].update(state='WET' if wet else 'DRY',raw=int(not wet))
+                report(dict(v=1,device_id='CHAMBER_01',session_id=d['session_id'],ts=utc(),event_id=uid(),
+                    type='LEAK_DETECTED' if wet else 'LEAK_CLEARED',sensor_id=sensor,
+                    severity='CRITICAL' if wet else 'INFO',source_seq=d['state_seq']+1,
+                    source_quality='VALID',snapshot_pending=False))
+        for target in ('OFF','ON'):
+            body=dict(session_id=d['session_id'],desired=target,reason='field test',confirmed=True,manual=True)
+            def post(h):return c.post('/mobile/v1/bench',headers={**h,'Idempotency-Key':uid()},json=body)
+            assert all(post(h).status_code==403 for h in users[1:])
+            assert post(users[0]).status_code==202
+            cmd=report()
+            assert cmd['desired']==target and cmd['actor']=='operator'
+            assert not report(result=dict(command_id=cmd['command_id'],state='SUCCEEDED'))
+        assert c.get('/field-health').json()['online']
+    with TestClient(gateway(tmp_path)) as c:
+        assert not c.get('/field-health').json()['online']
+        assert len(c.get('/mobile/v1/events',headers=users[0]).json()['items'])==4
+        rows=c.get('/mobile/v1/journal',headers=users[0]).json()['items']
+        assert [x['desired'] for x in rows]==['ON','OFF']
+        assert all(x['result']=='SUCCEEDED' for x in rows)
+        assert c.get('/mobile/v1/journal',headers=users[1]).status_code==403

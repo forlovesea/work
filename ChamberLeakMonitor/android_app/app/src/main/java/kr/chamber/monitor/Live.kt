@@ -51,7 +51,7 @@ private suspend fun api(http:OkHttpClient,base:String, path:String, key:String,l
         JSONObject(it.body!!.string())
     }
 }
-private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("type")+"  "+d.optString("ts")
+private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optString("type"))+"  "+d.optString("ts")
 
 @Composable fun LiveDashboard() {
     val context=androidx.compose.ui.platform.LocalContext.current
@@ -119,7 +119,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 if(android.os.SystemClock.elapsedRealtime()>=expiry) {
                     val grant=if(refresh.isEmpty()) api(http,base,"enroll",code,login,password) else api(http,base,"refresh",refresh)
                     status="인증 성공 · 실시간 상태 대기"
-                    if(access.isEmpty() && grant.optString("user")=="guest") video=true
+                    if(access.isEmpty() && (cert.isEmpty() || grant.optString("user")=="guest")) video=true
                     code="";password="";login=""
                     access=grant.getString("access_token")
                     refresh=grant.getString("refresh_token")
@@ -146,7 +146,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                         val msg=withTimeoutOrNull(22000){ messages.receive() } ?: throw java.net.SocketTimeoutException()
                         val obj=JSONObject(msg)
                         when(obj.optString("type")){
-                            "state" -> { state=obj; lastState=android.os.SystemClock.elapsedRealtime(); age=0L; status=if(obj.optBoolean("online")) "WSS 연결됨" else "휴대전화 연결됨 · Windows 장치 송출 대기"; failures=0;connectionIssue="" }
+                            "state" -> { state=obj; lastState=android.os.SystemClock.elapsedRealtime(); age=0L; status=if(obj.optBoolean("online")) "WSS 연결됨" else "휴대전화 연결됨 · Windows 송출 대기"; failures=0;connectionIssue="" }
                             "incident" -> {
                                 val event=obj.getJSONObject("data")
                                 history=(listOf(alarm(event))+history).distinct().take(100)
@@ -223,7 +223,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
         OceanPanel(MaterialTheme.colorScheme.primaryContainer){
-            Text("챔버 누수 감시   v0.0.17",style=MaterialTheme.typography.headlineSmall)
+            Text("챔버 누수 감시   v0.0.18",style=MaterialTheme.typography.headlineSmall)
             Text(status)
         }
         if(active && connectionIssue.isNotEmpty()){
@@ -231,7 +231,8 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
             OutlinedButton(onClick={retry++}){Text("실시간 연결 다시 시도")}
         }
         if(!notifications) OutlinedButton(onClick={permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}){Text("WSS 누수 알림 허용")}
-        Text("알림은 앱의 WSS 연결 유지 중에만 동작합니다.")
+        Text("누수 발생·해제 알림은 앱의 실시간 연결 중에만 동작합니다.")
+        if(active)Text((if(cert.isEmpty())"Ubuntu Relay  " else "현장 TLS  ")+host)
         if(!active){
             Button(onClick={
                 scan.launch(com.journeyapps.barcodescanner.ScanOptions().setDesiredBarcodeFormats("QR_CODE")
@@ -246,8 +247,8 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                 Button(enabled=password.isNotBlank(),onClick={active=true}){Text("인증 및 연결")}
                 TextButton(onClick={login="";password="";code="";cert="";host="";status="등록 대기"}){Text("등록 취소")}
             } else {
-            Text("별도 TLS 시험 서버 등록",style=MaterialTheme.typography.titleMedium)
-            OutlinedTextField(host,{host=it.trim()},label={Text("서버 주소:11443")},singleLine=true)
+            Text("Ubuntu Relay 등록",style=MaterialTheme.typography.titleMedium)
+            OutlinedTextField(host,{host=it.trim()},label={Text("서버 도메인 또는 IP와 포트 (예: relay.example.org:11443)")},singleLine=true)
             OutlinedTextField(code,{code=it.trim()},label={Text("일회용 등록 코드")},singleLine=true,
                 visualTransformation=PasswordVisualTransformation())
             Button(enabled=code.length>=20,onClick={
@@ -257,7 +258,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+d.optString("typ
                     active=true
                 } else status="서버 주소 확인 필요"
             }){Text("등록 및 연결")}
-            Text("시험용 · 등록 후 자동 재접속합니다. 로그아웃하면 새 코드가 필요합니다.")
+            Text("서버에서 발급한 휴대전화별 코드를 입력하세요. 로그아웃 후에는 새 코드가 필요합니다.")
             }
         } else if(access.isEmpty()){
             OutlinedButton(onClick={active=false;password="";code="";login="";refresh="";vault.clear();status="등록 취소됨"}){Text("취소 및 QR 다시 스캔")}

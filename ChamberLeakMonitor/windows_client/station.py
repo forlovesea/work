@@ -1,4 +1,4 @@
-"""Single-port test transport. Bench requests require local approval."""
+"""Single-port Windows publisher for local TLS and Ubuntu Relay."""
 import queue
 import asyncio, json, re, time, uuid
 from threading import Event, Thread, Lock
@@ -18,7 +18,7 @@ class Station:
         self.lock=Lock()
         self.latest=None
         self.pending={}
-        self.prev=[None,None]
+        self.wet=[False,False]
         self.sid=str(uuid.uuid4())
         self.seq=0
         self.bench=False
@@ -36,12 +36,12 @@ class Station:
             for i,state in enumerate(sensors):
                 key=f'S{i+1}'
                 probes[key]=dict(state=state,raw={'DRY':1,'WET':0}.get(state,1))
-                if state=='WET' and self.prev[i]!='WET':
+                if state in ('DRY','WET') and (state=='WET')!=self.wet[i]:
+                    self.wet[i]=state=='WET'
                     eid=str(uuid.uuid4())
-                    self.pending[eid]=dict(**base,event_id=eid,type='LEAK_DETECTED',
-                        sensor_id=key,severity='CRITICAL',source_seq=self.seq,
+                    self.pending[eid]=dict(**base,event_id=eid,type='LEAK_DETECTED' if self.wet[i] else 'LEAK_CLEARED',
+                        sensor_id=key,severity='CRITICAL' if self.wet[i] else 'INFO',source_seq=self.seq,
                         source_quality='VALID',snapshot_pending=False)
-            self.prev=list(sensors)
             self.latest=(dict(**base,state_seq=self.seq,mode='simulator',sensors=probes,
                 sensor_link='ONLINE',power=power,
                 camera=dict(state='ONLINE' if frame else 'OFFLINE',fps=1 if frame else 0),
@@ -80,5 +80,5 @@ class Station:
                             self.status=f'WSS 수신 확인 · {last}'
                 except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,KeyError,OSError):
                     self.connected=False
-                    self.status='연결 끊김 · 재시도 중'
+                    self.status='연결 끊김 · 서버 주소, 인증서 및 station 토큰 확인 · 재시도 중'
                     await asyncio.sleep(3)

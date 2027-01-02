@@ -267,7 +267,7 @@ def main(test=False):
     icon=str(Path(__file__).with_name('drop.ico'))
     root.iconbitmap(default=icon)
     root.iconbitmap(icon)
-    root.title('Chamber Leak Monitor · 현장 시험 v0.0.17')
+    root.title('Chamber Leak Monitor · 현장 시험 v0.0.18')
     root.option_add('*Font','{Malgun Gothic} 11')
     from .ocean import apply_ocean
     apply_ocean(root)
@@ -276,8 +276,10 @@ def main(test=False):
     panel=ttk.Frame(book,padding=18)
     book.add(panel,text=' C320WS · S25 연결 ')
     field=Panel(book,private,":memory:" if test else None)
-    ttk.Label(panel,text='Tapo C320WS   /   같은 공유기 전용',style='Heading.TLabel').pack(anchor='w')
-    ttk.Label(panel,text='기본 TLS · 신뢰하는 사설망 전용 · 앱에서 등록 QR 스캔').pack(anchor='w',pady=7)
+    ttk.Label(panel,text='Tapo C320WS   /   연결 방식',style='Heading.TLabel').pack(anchor='w')
+    mode=ttk.Combobox(panel,values=['현장 TLS · QR 등록','Ubuntu Relay · 서버 등록 코드'],state='readonly',width=38)
+    mode.current(0)
+    mode.pack(anchor='w',pady=5)
     row=ttk.Frame(panel)
     row.pack(fill='x')
     ttk.Label(row,text='노트북 IPv4').pack(side='left')
@@ -320,7 +322,7 @@ def main(test=False):
         return
     pair=PairUI(panel,field,code,info,photo,settings)
     pair.manage(book)
-    boxes=dict(host=host,source=index,camera=camera,user=user,password=password,
+    boxes=dict(mode=mode,host=host,source=index,camera=camera,user=user,password=password,
                plug=field.ip,account=field.user,secret=field.password,wss=field.host,token=field.token)
     def restore():
         if feed or field.plug or field.station:
@@ -337,7 +339,7 @@ def main(test=False):
             settings.save(devices={k:b.get() for k,b in boxes.items()})
         except OSError:
             return messagebox.showerror('설정','저장 실패 · Windows 계정 및 폴더 권한을 확인하세요.')
-        messagebox.showinfo('설정','카메라, P110M 및 시험 WSS 설정을 현재 Windows 계정으로 암호화해 저장했습니다.')
+        messagebox.showinfo('설정','카메라, P110M 및 Ubuntu Relay 설정을 현재 Windows 계정으로 암호화해 저장했습니다.')
     ttk.Button(pair.bar,text='장치 설정 저장',command=save).pack(side='right')
     ttk.Button(pair.bar,text='불러오기',command=restore).pack(side='right')
     feed=None
@@ -348,7 +350,10 @@ def main(test=False):
         nonlocal feed
         if feed:
             feed.stop.set()
-            pair.stop()
+            if pair.local:pair.stop()
+            elif field.station:field.link()
+            field.ws.configure(state='normal')
+            pair.unlock.configure(state='normal')
             feed=None
         for item in (preview,code):
             item.configure(image='')
@@ -358,13 +363,14 @@ def main(test=False):
         start_button.configure(state='normal')
         host.configure(state='normal')
         index.configure(state='readonly')
+        mode.configure(state='readonly')
         for field in entries:
             field.configure(state='normal')
 
     def start():
         nonlocal feed
         ip=host.get().strip()
-        if not private(ip):
+        if mode.current()!=1 and not private(ip):
             status.configure(text='노트북의 사설 IPv4 주소를 입력하세요.')
             return
         source=index.get()
@@ -373,7 +379,7 @@ def main(test=False):
         else:
             cam=camera.get().strip()
             try:
-                if cam==ip:
+                if mode.current()!=1 and cam==ip:
                     raise ValueError()
                 args=(cam,tapo_url(cam,user.get().strip(),password.get(),source))
             except ValueError:
@@ -384,14 +390,22 @@ def main(test=False):
             if field.station:
                 status.configure(text='기존 시험 WSS 연결을 먼저 종료하세요.')
                 return
-            pair.start(ip)
+            if mode.current()==1:
+                if not field.link():
+                    status.configure(text='P110M 탭에서 Ubuntu 주소:포트 및 station 토큰을 입력하세요.')
+                    return
+                field.ws.configure(state='disabled')
+                pair.open_mode.set(False)
+                pair.unlock.configure(state='disabled')
+                info.configure(text='Ubuntu Relay · 휴대전화에서 서버 주소와 개별 등록 코드를 입력하세요.')
+            else:pair.start(ip)
         except (OSError,RuntimeError,ValueError):
             status.configure(text='노트북 IPv4 주소 또는 포트 사용 여부를 확인하세요.')
             return
         feed=new
         target=feed.capture if source.startswith('USB') else feed.network
         threading.Thread(target=target,args=args,daemon=True).start()
-        for item in (start_button,host,index,*entries):
+        for item in (start_button,host,index,mode,*entries):
             item.configure(state='disabled')
 
     def refresh():
@@ -404,7 +418,7 @@ def main(test=False):
             else:
                 preview.configure(image='')
             note=feed.note if frame or not feed.frame else '신호 없음 · 중지 후 다시 시작하세요'
-            diagnostic=f'{pair.local.ip}:11443 · {pair.local.mobile_status}' if pair.local else 'TLS 중지'
+            diagnostic=f'{pair.local.ip}:11443 · {pair.local.mobile_status}' if pair.local else ('Ubuntu Relay · '+field.station.status if field.station else 'TLS 중지')
             status.configure(text=note+'\n'+diagnostic)
         field.refresh(feed)
         root.after(150,refresh)

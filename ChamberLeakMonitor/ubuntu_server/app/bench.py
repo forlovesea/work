@@ -60,6 +60,8 @@ class Bench:
                 raise HTTPException(409)
             data=dict(command_id=uid(),session_id=body.session_id,desired=body.desired,
                       reason=body.reason,expires_at=utc(10),state='PENDING',actor=actor,**identity)
+            audit=getattr(app.state,'field_audit',None)
+            if audit:audit.reserve(idempotency_key,data,relay.state)
             self.orders[idempotency_key]=data
             self.pending=data
             self.auth=authorization
@@ -80,6 +82,8 @@ class Bench:
 
     def finish(self,state):
         if self.pending:
+            audit=getattr(self.app.state,'field_audit',None)
+            if audit:audit.finish(self.pending['command_id'],state)
             self.pending['state']=state
             self.pending=None
             self.auth=None

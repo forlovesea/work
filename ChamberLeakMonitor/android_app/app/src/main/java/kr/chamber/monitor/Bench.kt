@@ -18,15 +18,21 @@ import okhttp3.RequestBody.Companion.toRequestBody
 import org.json.JSONObject
 import java.util.UUID
 
+internal fun leakLabel(type:String)=when(type){
+    "LEAK_DETECTED" -> "모의 누수 발생"
+    "LEAK_CLEARED" -> "모의 누수 해제"
+    else -> type
+}
+
 fun notifyLeak(context: Context,event:JSONObject){
-    if(event.optBoolean("ack") || event.optString("type")!="LEAK_DETECTED") return
+    if(event.optBoolean("ack") || event.optString("type") !in setOf("LEAK_DETECTED","LEAK_CLEARED")) return
     val nm=context.getSystemService(NotificationManager::class.java)
     if(!nm.areNotificationsEnabled()) return
     val channel="leak_test_v1"
     nm.createNotificationChannel(NotificationChannel(channel,"누수 시험 경보",NotificationManager.IMPORTANCE_HIGH))
     val n=Notification.Builder(context,channel).setSmallIcon(android.R.drawable.ic_dialog_alert)
-        .setContentTitle("모의 누수 경보 · "+event.optString("sensor_id"))
-        .setContentText(event.optString("ts")).setAutoCancel(true).setOnlyAlertOnce(true)
+        .setContentTitle(leakLabel(event.optString("type"))+" · "+event.optString("sensor_id"))
+        .setContentText(event.optString("ts")+" UTC").setAutoCancel(true).setOnlyAlertOnce(true)
         .setVisibility(Notification.VISIBILITY_PRIVATE).build()
     nm.notify(event.optString("event_id"),31,n)
 }

@@ -1,4 +1,4 @@
-"""In-memory bench gateway with local approval required. Never mounted by app.main:app."""
+"""Isolated field gateway with authenticated Windows publisher. Never mounted by app.main:app."""
 import asyncio
 import json
 from fastapi import WebSocket, WebSocketDisconnect, HTTPException
@@ -8,10 +8,11 @@ from .setup import digest
 from .relay import Relay
 
 
-def laboratory(phones, station_key):
-    relay = Relay(':memory:')
+def laboratory(phones, station_key, database=':memory:'):
+    relay = Relay(database)
     app = create((relay, {}, None), mobile_dir=phones)
     bench = Bench(app,relay)
+    app.state.bench=bench
     viewers = set()
     publisher = None
 

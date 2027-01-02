@@ -89,8 +89,8 @@ class Panel:
         r=row()
         for i in range(2):
             ttk.Label(r,text=f'가상 S{i+1}').pack(side='left')
-            for state in ['DRY','WET','UNKNOWN']:
-                button(r,state,lambda n=i,v=state:self.sensor(n,v))
+            for state,label in [('WET','누수 발생'),('DRY','누수 해제'),('UNKNOWN','미확인')]:
+                button(r,label,lambda n=i,v=state:self.sensor(n,v))
         button(r,'둘 다 DRY',lambda:[self.sensor(i,'DRY') for i in range(2)])
         self.gates=ttk.Label(row(),wraplength=775,justify='left')
         self.gates.pack(side='left')
@@ -106,7 +106,7 @@ class Panel:
         button(r,'전체 이력',self.history)
         ttk.Label(r,text='누수 발생 0.3초 · 정상 복귀 3초 · 자동 전원 전환 없음').pack(side='left')
         r=row()
-        self.host=entry(r,'시험 WSS 주소:포트',width=22)
+        self.host=entry(r,'Ubuntu 주소:포트',width=22)
         self.token=entry(r,'station 토큰',True)
         self.ws=button(r,'WSS 연결',self.link)
         graph=ttk.Frame(book,padding=14)
@@ -117,7 +117,7 @@ class Panel:
         self.records=tk.Listbox(graph,height=10)
         self.records.pack(fill='x')
         self.draw()
-        self.ws_status=ttk.Label(row(),text='선택 사항 · 격리 시험 Relay에만 연결')
+        self.ws_status=ttk.Label(row(),text='Ubuntu Relay · 영상 없이 연결할 때 WSS 연결 사용')
         self.ws_status.pack(side='left')
 
     def draw(self):
@@ -209,9 +209,12 @@ class Panel:
             return
         self.station.worker.start()
         self.ws.configure(text='WSS 종료')
+        return True
 
     def sensor(self,i,value):
         self.events.request(i,value,time.monotonic())
+        note={'WET':'발생 확인 중 (0.3초)','DRY':'해제 확인 중 (3초)','UNKNOWN':'미확인'}[value]
+        self.result.configure(text=f'S{i+1} {note}')
 
     def arm(self):
         self.disarm()

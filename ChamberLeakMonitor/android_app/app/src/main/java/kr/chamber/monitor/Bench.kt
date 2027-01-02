@@ -40,7 +40,8 @@ internal fun leakLabel(type:String)=when(type){
             .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),android.app.PendingIntent.FLAG_IMMUTABLE))
         .setContentTitle(leakLabel(event.optString("type"))+" · "+event.optString("sensor_id"))
         .setContentText(event.optString("ts")+" UTC").setAutoCancel(true).setOnlyAlertOnce(true)
-        .setVisibility(Notification.VISIBILITY_PRIVATE).build()
+        .setVisibility(Notification.VISIBILITY_PRIVATE)
+        .lockAlarm(context,event.optString("type"),event.optString("ts"),event.optString("sensor_id")).build()
     nm.notify(id,31,n)
     prefs.edit().putString("ids",(seen.takeLast(255)+id).joinToString(",")).apply()
 }

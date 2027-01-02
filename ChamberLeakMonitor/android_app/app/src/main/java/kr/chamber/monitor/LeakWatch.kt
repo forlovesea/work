@@ -36,7 +36,8 @@ class LeakWatch:Service(){
                         manager.notify(number,
                             Notification.Builder(this@LeakWatch,"critical_v21").setSmallIcon(android.R.drawable.ic_dialog_alert)
                                 .setContentTitle(title).setContentText("현장 확인 필요 · 마지막 상태와 연결을 확인하세요.")
-                                .setContentIntent(open).setCategory(Notification.CATEGORY_ALARM).setOngoing(true).build())
+                                .setContentIntent(open).setCategory(Notification.CATEGORY_ALARM).setOngoing(true)
+                                .apply { if(!loss)lockAlarm(this@LeakWatch,"REMINDER",sensor=id) }.build())
                     }
                 }
             }

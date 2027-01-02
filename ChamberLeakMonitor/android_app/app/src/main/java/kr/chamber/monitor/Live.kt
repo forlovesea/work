@@ -229,7 +229,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
         OceanPanel(MaterialTheme.colorScheme.primaryContainer){
-            Text("챔버 누수 감시   v0.0.22",style=MaterialTheme.typography.headlineSmall)
+            Text("챔버 누수 감시   v0.0.24",style=MaterialTheme.typography.headlineSmall)
             Text(status)
         }
         if(active && connectionIssue.isNotEmpty()){
@@ -237,6 +237,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
             OutlinedButton(onClick={retry++}){Text("실시간 연결 다시 시도")}
         }
         if(!notifications) OutlinedButton(onClick={permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}){Text("WSS 누수 알림 허용")}
+        LockAlarmSettings()
         if(watchError.isNotEmpty())Text(watchError)
         if(active && cert.isEmpty()){
             val pushStatus by PushLink.status.collectAsState()

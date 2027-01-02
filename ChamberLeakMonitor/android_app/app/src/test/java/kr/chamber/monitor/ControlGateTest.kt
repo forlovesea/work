@@ -4,6 +4,17 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class ControlGateTest {
+    @Test fun lockAlarmOnlyForCurrentEvents(){
+        val t="2027-01-02T15:00:00.123456Z"
+        val now=java.time.Instant.parse(t).toEpochMilli()
+        for(kind in listOf("LEAK_DETECTED","PUSH_TEST")){
+            assertTrue(wakeAlarm(kind,t,now+1000))
+            assertFalse(wakeAlarm(kind,t,now+120001))
+            assertFalse(wakeAlarm(kind,"",now))
+        }
+        assertTrue(wakeAlarm("REMINDER","",now))
+        for(kind in listOf("LEAK_CLEARED","LOSS","heartbeat"))assertFalse(wakeAlarm(kind,t,now))
+    }
     @Test fun pushTestIsDistinct(){
         assertTrue(leakLabel("PUSH_TEST").contains("실제 누수 아님"))
         assertNotEquals(leakLabel("PUSH_TEST"),leakLabel("LEAK_DETECTED"))

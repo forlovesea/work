@@ -5,7 +5,8 @@
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
- <application android:name=".ChamberApp" android:icon="@mipmap/chamber" android:roundIcon="@mipmap/chamber" android:allowBackup="false" android:usesCleartextTraffic="false" android:label="Chamber v0.0.22" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+ <uses-permission android:name="android.permission.USE_FULL_SCREEN_INTENT"/>
+ <application android:name=".ChamberApp" android:icon="@mipmap/chamber" android:roundIcon="@mipmap/chamber" android:allowBackup="false" android:usesCleartextTraffic="false" android:label="Chamber v0.0.24" android:theme="@android:style/Theme.Material.Light.NoActionBar">
   <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false"/>
   <service android:name=".FieldMessaging" android:exported="false">
    <intent-filter android:priority="100"><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter>
@@ -19,6 +20,15 @@
   <service android:name=".LeakWatch" android:exported="false" android:foregroundServiceType="specialUse">
    <property android:name="android.app.PROPERTY_SPECIAL_USE_FGS_SUBTYPE" android:value="Continuous user-initiated chamber water leak alarm monitoring over authenticated WebSocket"/>
   </service>
+  <activity android:name=".LockAlarmActivity" android:exported="false" android:launchMode="singleTask"
+      android:taskAffinity="kr.chamber.monitor.lockalarm" android:excludeFromRecents="true"
+      android:showWhenLocked="true" android:turnScreenOn="true"/>
+  <activity android:name=".AlarmPreferencesActivity" android:exported="true" android:label="Chamber 경보 설정">
+   <intent-filter>
+    <action android:name="android.intent.action.MAIN"/>
+    <category android:name="android.intent.category.NOTIFICATION_PREFERENCES"/>
+   </intent-filter>
+  </activity>
   <activity android:name=".MainActivity" android:exported="true">
    <intent-filter>
     <action android:name="android.intent.action.MAIN"/>

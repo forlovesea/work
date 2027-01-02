@@ -405,6 +405,7 @@ class Panel:
                 cmd=st.incoming.get_nowait()
                 self.banner.after_idle(self.receive,st,cmd)
             if changes or now-self.last_offer>=1:
+                self.station.feed=feed
                 self.station.offer(s,p,frame[1] if frame and len(frame[1])<=262144 else None)
                 self.last_offer=now
             self.ws_status.configure(text=self.station.status+' · 모의 누수 / 실제 P110M')

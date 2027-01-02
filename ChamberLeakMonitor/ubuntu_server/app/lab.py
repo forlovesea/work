@@ -13,6 +13,8 @@ def laboratory(phones, station_key, database=':memory:'):
     app = create((relay, {}, None), mobile_dir=phones)
     bench = Bench(app,relay)
     app.state.bench=bench
+    from .visual import Visual
+    visual=Visual()
     viewers = set()
     publisher = None
 
@@ -20,6 +22,9 @@ def laboratory(phones, station_key, database=':memory:'):
     async def station(ws: WebSocket):
         nonlocal publisher
         auth = ws.headers.get('authorization', '')
+        lane=ws.headers.get('x-chamber-media')
+        if lane in visual.lanes and digest(auth)==digest('Bearer '+station_key):
+            return await visual.lanes[lane].serve(ws)
         if publisher or digest(auth) != digest('Bearer '+station_key):
             return await ws.close(code=1008)
         publisher = ws
@@ -41,6 +46,7 @@ def laboratory(phones, station_key, database=':memory:'):
                     stored.append(event['event_id'])
                 video = bool(viewers) and data['camera']['state']=='ONLINE'
                 response=dict(seq=data['state_seq'],stored=stored,video=video)
+                if msg.get('media_v')==1:response['media_v']=1
                 if hasattr(app.state,'invite'):
                     response['personal_v']=1
                     response['invite_generation']=app.state.invite_generation
@@ -76,6 +82,8 @@ def laboratory(phones, station_key, database=':memory:'):
         reader = None
         try:
             app.state.mobile.identify(auth)
+            if ws.headers.get('x-chamber-media')=='pull':
+                return await visual.watch(ws,app.state.mobile.identify,auth)
             if len(viewers)>=10:
                 return await ws.close(code=1013)
             viewers.add(q)

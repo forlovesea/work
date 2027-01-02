@@ -81,6 +81,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
     var status by remember { mutableStateOf("등록 대기") }
     var state by remember { mutableStateOf<JSONObject?>(null) }
     var history by remember { mutableStateOf(listOf<String>()) }
+    var cameraUser by remember { mutableStateOf("") }
     var video by remember { mutableStateOf(false) }
     var frame by remember { mutableStateOf<android.graphics.Bitmap?>(null) }
     var access by remember { mutableStateOf("") }
@@ -130,6 +131,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
                     status="인증 성공 · 실시간 상태 대기"
                     if(access.isEmpty() && (cert.isEmpty() || grant.optString("user")=="guest")) video=true
                     code="";password="";login=""
+                    cameraUser=grant.optString("user")
                     access=grant.getString("access_token")
                     refresh=grant.getString("refresh_token")
                     val monitor=grant.optString("monitor_token")
@@ -207,29 +209,10 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
         }
     }
     val online=state?.optBoolean("online")==true && age<10000
-    LaunchedEffect(video,access,online) {
-        frame=null
-        if(!video || !online) return@LaunchedEffect
-        while(isActive) {
-            val frames=Channel<ByteString>(Channel.CONFLATED)
-            val socket=http.newWebSocket(request(base+"ws/video",access).build(),object:WebSocketListener(){
-                override fun onMessage(ws:WebSocket,bytes:ByteString) { if(bytes.size<=262144) frames.trySend(bytes) }
-                override fun onFailure(ws:WebSocket,t:Throwable,response:Response?) { frames.close() }
-                override fun onClosing(ws:WebSocket,code:Int,reason:String) { frames.close() }
-            })
-            try {
-                while(isActive) {
-                    val bytes=withTimeoutOrNull(5000){frames.receiveCatching().getOrNull()} ?: break
-                    frame=withContext(Dispatchers.Default){ BitmapFactory.decodeByteArray(bytes.toByteArray(),0,bytes.size) }
-                }
-            } finally { socket.cancel(); frames.cancel(); frame=null }
-            delay(3000)
-        }
-    }
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
         OceanPanel(MaterialTheme.colorScheme.primaryContainer){
-            Text("챔버 누수 감시   v0.0.25",style=MaterialTheme.typography.headlineSmall)
+            Text("챔버 누수 감시   v0.0.26",style=MaterialTheme.typography.headlineSmall)
             Text(status)
         }
         if(active && connectionIssue.isNotEmpty()){
@@ -313,7 +296,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
                 if(!p.isNull("meter_observed_at")) Text("마지막 유효 조회 "+p.optString("meter_observed_at"))
                 if(d.optString("mode")=="simulator") Text("센서 모의 · 펌프 운전 판단 금지")
 
-                if(video) frame?.let { Image(it.asImageBitmap(),"실시간 영상",Modifier.fillMaxWidth()) } ?: Text("영상 대기 · 카메라 "+d.optJSONObject("camera")?.optString("state"))
+                if(video) key(base,cameraUser){ Camera(base,access,cameraUser){frame=it} }
 
             }
             }

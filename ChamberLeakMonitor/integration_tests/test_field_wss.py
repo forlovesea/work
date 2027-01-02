@@ -50,6 +50,22 @@ async def run(folder):
                         msg=await phone.receive_json(timeout=6)
                         if msg.get('online') and msg['data']['state_seq']==st.seq:break
                 await offer('DRY')
+                from windows_client.webcam_lan import Feed
+                import numpy as np
+                import cv2 as cv
+                import time
+                st.feed=Feed()
+                image=np.random.default_rng(7).integers(0,256,(1440,2560,3),dtype=np.uint8)
+                async with http.ws_connect(api+'ws/video',headers={**auth,'X-Chamber-Media':'pull'},max_msg_size=8388608) as camera:
+                    for kind,width in [('640',640),('photo',2560)]:
+                        for _ in range(12):
+                            st.feed.frame=(time.monotonic(),b'',image)
+                            await camera.send_str(kind)
+                            raw=await camera.receive_bytes(timeout=8)
+                            if raw:break
+                            await asyncio.sleep(.15)
+                        assert raw
+                        assert cv.imdecode(np.frombuffer(raw,np.uint8),1).shape[1]==width
                 for state,kind in [('WET','LEAK_DETECTED'),('DRY','LEAK_CLEARED')]:
                     await offer(state)
                     msg=await phone.receive_json(timeout=6)

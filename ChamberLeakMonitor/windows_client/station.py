@@ -14,6 +14,7 @@ class Station(AsyncWorker):
         if not re.fullmatch(r'[a-zA-Z0-9.-]+(:[0-9]{1,5})?',host) or not token:
             raise ValueError()
         self.host=host
+        self.feed=None
         self.personal=False
         self.invites=queue.Queue(1)
         self.invite_ready=False
@@ -62,45 +63,60 @@ class Station(AsyncWorker):
 
     async def loop(self):
         async with aiohttp.ClientSession(timeout=aiohttp.ClientTimeout(total=10)) as client:
-            while not self.stop.is_set():
-                try:
-                    async with client.ws_connect(self.url,ssl=self.context,headers={'Authorization':'Bearer '+self.token},
-                                                 heartbeat=12,max_msg_size=4096) as ws:
-                        self.connected=True
-                        last=0
-                        while not self.stop.is_set():
-                            with self.lock:
-                                pair=self.latest
-                                events=list(self.pending.values())[:20]
-                            if not pair or last==pair[0]['state_seq']:
-                                await asyncio.sleep(.1)
-                                continue
-                            state,frame=pair
-                            report=self.result
-                            packet=dict(status=state,events=events,bench=self.bench,result=report,blocks=self.blockers)
-                            request=None
-                            if self.invite_ready and not self.invites.empty():
-                                role,expiry,reply=self.invites.get_nowait()
-                                if time.monotonic()<expiry:
-                                    request=reply
-                                    packet['invite']=role
-                            await ws.send_json(packet)
-                            result=await ws.receive_json(timeout=6)
-                            if result['seq']!=state['state_seq']:raise ValueError()
-                            self.personal=result.get('personal_v')==1
-                            self.invite_ready=bool(result.get('invite_generation'))
-                            if self.invite_ready:self.shared_generation=result['invite_generation']
-                            if request is not None:request.put(result.get('code'))
-                            if self.result is report:self.result=None
-                            if 'command' in result and self.bench and not self.incoming.full():
-                                self.incoming.put_nowait(result['command'])
-                            last=result['seq']
-                            with self.lock:
-                                for key in result['stored']:self.pending.pop(key,None)
-                            if frame and result['video']:await ws.send_bytes(frame)
-                            self.status=f'WSS 수신 확인 · {last}'
-                except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,KeyError,OSError):
-                    self.invite_ready=False
-                    self.connected=False
-                    self.status='연결 끊김 · 서버 주소, 인증서 및 station 토큰 확인 · 재시도 중'
-                    await asyncio.sleep(3)
+            media_tasks=[]
+            try:
+                await self.publish(client,media_tasks)
+            finally:
+                for task in media_tasks:task.cancel()
+                await asyncio.gather(*media_tasks,return_exceptions=True)
+
+    async def publish(self,client,media_tasks):
+        while not self.stop.is_set():
+            try:
+                async with client.ws_connect(self.url,ssl=self.context,headers={'Authorization':'Bearer '+self.token},
+                                             heartbeat=12,max_msg_size=4096) as ws:
+                    self.connected=True
+                    last=0
+                    while not self.stop.is_set():
+                        with self.lock:
+                            pair=self.latest
+                            events=list(self.pending.values())[:20]
+                        if not pair or last==pair[0]['state_seq']:
+                            await asyncio.sleep(.1)
+                            continue
+                        state,frame=pair
+                        report=self.result
+                        packet=dict(media_v=1,status=state,events=events,bench=self.bench,result=report,blocks=self.blockers)
+                        request=None
+                        if self.invite_ready and not self.invites.empty():
+                            role,expiry,reply=self.invites.get_nowait()
+                            if time.monotonic()<expiry:
+                                request=reply
+                                packet['invite']=role
+                        sent=time.monotonic()
+                        await ws.send_json(packet)
+                        result=await ws.receive_json(timeout=6)
+                        if self.feed and hasattr(self.feed,'link'):
+                            self.feed.link.rtt=(time.monotonic()-sent)*1000
+                            self.feed.link.check=time.monotonic()
+                        if result['seq']!=state['state_seq']:raise ValueError()
+                        if result.get('media_v')==1 and not media_tasks:
+                            from .visual import media
+                            media_tasks.extend(asyncio.create_task(media(self,client,lane)) for lane in ('live','photo'))
+                        self.personal=result.get('personal_v')==1
+                        self.invite_ready=bool(result.get('invite_generation'))
+                        if self.invite_ready:self.shared_generation=result['invite_generation']
+                        if request is not None:request.put(result.get('code'))
+                        if self.result is report:self.result=None
+                        if 'command' in result and self.bench and not self.incoming.full():
+                            self.incoming.put_nowait(result['command'])
+                        last=result['seq']
+                        with self.lock:
+                            for key in result['stored']:self.pending.pop(key,None)
+                        if frame and result['video']:await ws.send_bytes(frame)
+                        self.status=f'WSS 수신 확인 · {last}'
+            except (aiohttp.ClientError,asyncio.TimeoutError,ValueError,TypeError,KeyError,OSError):
+                self.invite_ready=False
+                self.connected=False
+                self.status='연결 끊김 · 서버 주소, 인증서 및 station 토큰 확인 · 재시도 중'
+                await asyncio.sleep(3)

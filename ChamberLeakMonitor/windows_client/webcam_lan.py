@@ -118,6 +118,10 @@ def tapo_url(ip,user,password,stream):
 class Feed:
     def __init__(self):
         self.key = f'{secrets.randbelow(10**10):010d}'
+        from .visual import Link
+        self.link=Link()
+        self.main_url=None
+        self.limit=0
         self.telemetry=None
         self.frame = None
         self.stop = threading.Event()
@@ -147,9 +151,7 @@ class Feed:
                             continue
                         last=now
                         h,w=image.shape[:2]
-                        if w>1280:
-                            image=cv.resize(image,(1280,round(h*1280/w)))
-                        ok,jpg=encode_frame(image)
+                        ok,jpg=encode_frame(image if w<=1280 else cv.resize(image,(1280,round(h*1280/w))))
                         if ok:
                             self.frame=(now,jpg.tobytes(),image)
                             self.note=f'C320WS 연결됨 · 입력 {w}×{h} · 최대 10 fps'
@@ -179,9 +181,7 @@ class Feed:
                     if not ok:
                         break
                     h,w = image.shape[:2]
-                    if w>1280:
-                        image=cv.resize(image,(1280,round(h*1280/w)))
-                    ok, jpg = encode_frame(image)
+                    ok, jpg = encode_frame(image if w<=1280 else cv.resize(image,(1280,round(h*1280/w))))
                     if ok:
                         self.frame=(time.monotonic(),jpg.tobytes(),image)
                         self.note='송출 중 · 최대 10 fps'
@@ -270,7 +270,7 @@ def main(test=False):
     icon=str(Path(__file__).with_name('drop.ico'))
     root.iconbitmap(default=icon)
     root.iconbitmap(icon)
-    root.title('Chamber Leak Monitor · 현장 v0.0.25')
+    root.title('Chamber Leak Monitor · 현장 v0.0.26')
     root.option_add('*Font','{Malgun Gothic} 11')
     from .ocean import apply_ocean
     apply_ocean(root)
@@ -292,7 +292,7 @@ def main(test=False):
     host.pack(side='left',padx=6)
     ttk.Label(row,text='카메라').pack(side='left')
     index=ttk.Combobox(row,values=['stream2','stream1']+[f'USB {i}' for i in range(6)],width=10,state='readonly')
-    index.current(0)
+    index.current(1)
     index.pack(side='left',padx=6)
     fields=ttk.Frame(panel)
     fields.pack(fill='x',pady=8)
@@ -305,6 +305,51 @@ def main(test=False):
     camera,user,password=entries
     status=ttk.Label(panel,style='Sea.TLabel',text='앱 사용자 관리 → 시작 → ID 선택 → QR 발급 → 앱에서 스캔 후 암호 입력')
     status.pack(pady=10)
+    from .visual import still,store,fit,WIDTHS
+    import queue
+    folder=Path.home()/'Pictures'/'ChamberLeakMonitor'
+    results=queue.Queue()
+    full=None
+    tools=ttk.Frame(panel)
+    tools.pack(fill='x')
+    limits=(0,*WIDTHS)
+    quality=ttk.Combobox(tools,state='readonly',width=12,values=['자동','640 px','1280 px','1920 px','2560 px'])
+    quality.current(0)
+    quality.pack(side='left')
+    signal=ttk.Label(tools,text='영상 측정 대기')
+    signal.pack(side='left',padx=5)
+    def close_full(event=None):
+        nonlocal full
+        if full:full.destroy()
+        full=None
+    def fullscreen():
+        nonlocal full
+        if full or not feed:return
+        full=tk.Toplevel(root,bg='black')
+        full.attributes('-fullscreen',True)
+        full.bind('<Escape>',close_full)
+        full.protocol('WM_DELETE_WINDOW',close_full)
+        full.canvas=tk.Label(full,bg='black',fg='white')
+        full.canvas.pack(fill='both',expand=True)
+        ttk.Button(full,text='전체 화면 닫기 · Esc',command=close_full).place(relx=.98,rely=.03,anchor='ne')
+    def capture():
+        source=feed
+        if not source:
+            info.configure(text='카메라를 먼저 시작하세요')
+            return
+        snap.configure(state='disabled')
+        info.configure(text='고화질 캡처 중…')
+        def save():
+            try:results.put('저장 완료 · '+store(still(source),folder).name)
+            except Exception:results.put('캡처 실패 · stream1 연결 및 저장 공간 확인')
+        threading.Thread(target=save,daemon=True).start()
+    def gallery():
+        folder.mkdir(parents=True,exist_ok=True)
+        os.startfile(str(folder))
+    ttk.Button(tools,text='전체 화면',command=fullscreen).pack(side='right')
+    snap=ttk.Button(tools,text='고화질 캡처',command=capture)
+    snap.pack(side='right')
+    ttk.Button(tools,text='사진 폴더',command=gallery).pack(side='right')
     view=ttk.Frame(panel)
     view.pack()
     preview=ttk.Label(view)
@@ -369,6 +414,7 @@ def main(test=False):
     switch()
     def stop():
         nonlocal feed
+        close_full()
         if feed:
             feed.stop.set()
             if pair.local:pair.stop()
@@ -407,6 +453,8 @@ def main(test=False):
                 status.configure(text='노트북과 다른 카메라 사설 IPv4 및 카메라 계정·암호를 확인하세요.')
                 return
         new=Feed()
+        if source=='stream2':new.main_url=args[1].rsplit('/',1)[0]+'/stream1'
+        new.limit=limits[quality.current()]
         try:
             if field.station:
                 status.configure(text='기존 WSS 연결을 먼저 종료하세요.')
@@ -434,13 +482,28 @@ def main(test=False):
         if field.closing:return
         # Keep polling alive if a single preview frame or widget update fails.
         root.after(150,refresh)
+        if not results.empty():
+            info.configure(text=results.get_nowait())
+            snap.configure(state='normal')
+        if not feed:signal.configure(text='연결 대기')
         if feed:
+            feed.limit=limits[quality.current()]
+            width=feed.limit or WIDTHS[feed.link.level]
+            signal.configure(text=feed.link.label()+f' · 최대 {width}px')
             frame=feed.current()
             if frame:
                 image=frame[2]
+                if full:
+                    h,w=image.shape[:2]
+                    size=min(feed.limit or w,full.winfo_screenwidth(),int(full.winfo_screenheight()*w/h))
+                    rgb=cv.cvtColor(fit(image,size),cv.COLOR_BGR2RGB)
+                    y,x=rgb.shape[:2]
+                    full.canvas.image=tk.PhotoImage(data=f'P6 {x} {y} 255\n'.encode()+rgb.tobytes(),format='PPM')
+                    full.canvas.configure(image=full.canvas.image)
                 preview.image=photo(cv.resize(image,(384,round(384*image.shape[0]/image.shape[1]))))
                 preview.configure(image=preview.image)
             else:
+                if full:full.canvas.configure(image='',text='신호 없음')
                 preview.configure(image='')
             note=feed.note if frame or not feed.frame else '신호 없음 · 중지 후 다시 시작하세요'
             diagnostic=f'{pair.local.ip}:11443 · {pair.local.mobile_status}' if pair.local else ('Ubuntu Relay · '+field.station.status if field.station else 'TLS 중지')

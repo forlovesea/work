@@ -4,6 +4,13 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class ControlGateTest {
+    @org.junit.Test fun cameraRate(){
+        val link=Speed()
+        repeat(6){link.sample(220,120000)}
+        assertEquals(3,link.level)
+        repeat(5){link.sample(1800,120000)}
+        assertEquals(0,link.level)
+    }
     @org.junit.Test fun labelsAndActions(){
         assertEquals("정상",sensorLabel("DRY"))
         assertEquals("누수 발생",sensorLabel("WET"))

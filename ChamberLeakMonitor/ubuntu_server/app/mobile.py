@@ -107,9 +107,15 @@ class Sessions:
                        access_until=min(now+ACCESS, expiry), refresh_until=expiry)
             extra={}
             if persistent:
+                if self.field:
+                    old={} if enroll else prev
+                    row['binding']=old.get('binding') or secrets.token_hex(16)
+                    if old.get('fcm'):
+                        row.update(fcm=old['fcm'],push_since=old['push_since'])
+                    extra['binding']=row['binding']
                 monitor=secrets.token_urlsafe(32)
                 row.update(monitor=digest(monitor),monitor_until=expiry)
-                extra=dict(monitor_token=monitor,server_ms=int(time.time()*1000))
+                extra.update(monitor_token=monitor,server_ms=int(time.time()*1000))
             await self.store.save(('mobile', user, row))
             self.rows[user] = row
             return dict(user=user, access_token=access, refresh_token=refresh,
@@ -131,11 +137,29 @@ def mount(app):
 
     @app.post(PREFIX+'/enroll')
     async def enroll(authorization: str = Header('')):
-        return await sessions().grant(authorization, True)
+        return await grant(authorization,True)
 
     @app.post(PREFIX+'/refresh')
-    async def refresh(authorization: str = Header('')):
-        return await sessions().grant(authorization, False)
+    async def refresh(authorization: str = Header(''),push:bool=False,token:str=Header('',alias='X-Chamber-FCM')):
+        if not push:return await grant(authorization,False)
+        if not getattr(app.state,'fcm',None):raise HTTPException(503)
+        if not re.fullmatch('[a-zA-Z0-9_:.-]{20,2048}',token):raise HTTPException(422)
+        obj=sessions()
+        async with obj.lock:
+            user=obj.identify(authorization,'refresh')
+            row=dict(obj.rows[user])
+            if not row.get('binding'):raise HTTPException(403)
+            if row.get('fcm')!=token:
+                row.update(fcm=token,push_since=time.time())
+                await obj.store.save(('mobile',user,row))
+                obj.rows[user]=row
+            return {'ok':True}
+
+    async def grant(header,enroll):
+        result=await sessions().grant(header,enroll)
+        if result.get('binding') and getattr(app.state,'fcm',None):
+            result['fcm']=app.state.fcm
+        return result
 
     @app.post(PREFIX+'/logout')
     async def logout(authorization: str = Header('')):

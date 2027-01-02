@@ -19,13 +19,14 @@ import org.json.JSONObject
 import java.util.UUID
 
 internal fun leakLabel(type:String)=when(type){
+    "PUSH_TEST" -> "푸시 수신 시험 · 실제 누수 아님"
     "LEAK_DETECTED" -> "모의 누수 발생"
     "LEAK_CLEARED" -> "모의 누수 해제"
     else -> type
 }
 
 @Synchronized fun notifyLeak(context: Context,event:JSONObject){
-    if(event.optBoolean("ack") || event.optString("type") !in setOf("LEAK_DETECTED","LEAK_CLEARED")) return
+    if(event.optBoolean("ack") || event.optString("type") !in setOf("LEAK_DETECTED","LEAK_CLEARED","PUSH_TEST")) return
     val nm=context.getSystemService(NotificationManager::class.java)
     if(!nm.areNotificationsEnabled()) return
     val id=event.optString("event_id")
@@ -35,6 +36,8 @@ internal fun leakLabel(type:String)=when(type){
     val channel="leak_test_v1"
     nm.createNotificationChannel(NotificationChannel(channel,"누수 경보",NotificationManager.IMPORTANCE_HIGH))
     val n=Notification.Builder(context,channel).setSmallIcon(android.R.drawable.ic_dialog_alert)
+        .setContentIntent(android.app.PendingIntent.getActivity(context,0,android.content.Intent(context,MainActivity::class.java)
+            .addFlags(android.content.Intent.FLAG_ACTIVITY_SINGLE_TOP),android.app.PendingIntent.FLAG_IMMUTABLE))
         .setContentTitle(leakLabel(event.optString("type"))+" · "+event.optString("sensor_id"))
         .setContentText(event.optString("ts")+" UTC").setAutoCancel(true).setOnlyAlertOnce(true)
         .setVisibility(Notification.VISIBILITY_PRIVATE).build()

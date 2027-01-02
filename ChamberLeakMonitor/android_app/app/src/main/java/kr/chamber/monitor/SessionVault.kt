@@ -23,11 +23,11 @@ internal class SessionVault(context: Context) {
             }.generateKey()
     }
 
-    fun save(base:String, refresh:String, cert:String, monitor:String="", since:Long=0) {
+    fun save(base:String, refresh:String, cert:String, monitor:String="", since:Long=0, push:String="") {
         val cipher=Cipher.getInstance("AES/GCM/NoPadding")
         cipher.init(Cipher.ENCRYPT_MODE,key())
         require(cipher.iv.size==12)
-        val data=cipher.iv+cipher.doFinal("$base\n$refresh\n$cert\n$monitor\n$since".toByteArray())
+        val data=cipher.iv+cipher.doFinal("$base\n$refresh\n$cert\n$monitor\n$since\n$push".toByteArray())
         check(prefs.edit().putString("session",Base64.encodeToString(data,Base64.NO_WRAP)).commit())
     }
 

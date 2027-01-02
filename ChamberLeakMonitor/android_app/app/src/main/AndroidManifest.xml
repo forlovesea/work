@@ -5,7 +5,11 @@
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE"/>
  <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE"/>
  <uses-permission android:name="android.permission.RECEIVE_BOOT_COMPLETED"/>
- <application android:icon="@mipmap/chamber" android:roundIcon="@mipmap/chamber" android:allowBackup="false" android:usesCleartextTraffic="false" android:label="Chamber v0.0.21" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+ <application android:name=".ChamberApp" android:icon="@mipmap/chamber" android:roundIcon="@mipmap/chamber" android:allowBackup="false" android:usesCleartextTraffic="false" android:label="Chamber v0.0.22" android:theme="@android:style/Theme.Material.Light.NoActionBar">
+  <meta-data android:name="firebase_messaging_auto_init_enabled" android:value="false"/>
+  <service android:name=".FieldMessaging" android:exported="false">
+   <intent-filter android:priority="100"><action android:name="com.google.firebase.MESSAGING_EVENT"/></intent-filter>
+  </service>
   <receiver android:name=".WatchRestart" android:exported="false">
    <intent-filter>
     <action android:name="android.intent.action.BOOT_COMPLETED"/>

@@ -134,7 +134,9 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
                     refresh=grant.getString("refresh_token")
                     val monitor=grant.optString("monitor_token")
                     if(since==0L)since=grant.optLong("server_ms",System.currentTimeMillis())
-                    runCatching { vault.save(base,refresh,cert,monitor,since) }.onSuccess {
+                    val push=if(cert.isEmpty())grant.optJSONObject("fcm")?.put("binding",grant.getString("binding"))?.toString().orEmpty() else ""
+                    runCatching { vault.save(base,refresh,cert,monitor,since,push) }.onSuccess {
+                        PushLink.connect(context.applicationContext)
                         if(monitor.isNotEmpty())startWatch() else context.stopService(watch)
                     }.onFailure { watchError="등록 저장 실패 · 휴대전화 저장소 확인" }
                     expiry=android.os.SystemClock.elapsedRealtime()+maxOf(1L,grant.getLong("expires_in")-30)*1000
@@ -227,7 +229,7 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
     Column(Modifier.fillMaxSize().safeDrawingPadding().verticalScroll(rememberScrollState()).padding(20.dp),
         verticalArrangement=Arrangement.spacedBy(14.dp)){
         OceanPanel(MaterialTheme.colorScheme.primaryContainer){
-            Text("챔버 누수 감시   v0.0.21",style=MaterialTheme.typography.headlineSmall)
+            Text("챔버 누수 감시   v0.0.22",style=MaterialTheme.typography.headlineSmall)
             Text(status)
         }
         if(active && connectionIssue.isNotEmpty()){
@@ -236,6 +238,12 @@ private fun alarm(d:JSONObject) = d.optString("sensor_id")+"  "+leakLabel(d.optS
         }
         if(!notifications) OutlinedButton(onClick={permission.launch(android.Manifest.permission.POST_NOTIFICATIONS)}){Text("WSS 누수 알림 허용")}
         if(watchError.isNotEmpty())Text(watchError)
+        if(active && cert.isEmpty()){
+            val pushStatus by PushLink.status.collectAsState()
+            Text(pushStatus)
+            if(pushStatus.contains("오류") || pushStatus.contains("실패"))
+                TextButton(onClick={PushLink.connect(context.applicationContext)}){Text("푸시 다시 등록")}
+        }
         if(active){
             val nm=context.getSystemService(android.app.NotificationManager::class.java)
             val quiet=remember(age/10000,notifications){listOf("critical_v21","leak_test_v1").any { id->

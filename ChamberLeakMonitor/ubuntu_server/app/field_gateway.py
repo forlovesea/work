@@ -66,6 +66,8 @@ def gateway(folder):
             names[slot]=role['name']
             return value
         return issue(folder/'phones',role,personal=secrets.token_urlsafe(24),name=role)
+    from .field_push import install
+    install(app)
     app.state.invite=invite
     app.state.invite_generation=guests.generation
 

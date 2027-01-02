@@ -4,6 +4,10 @@ import org.junit.Test
 import org.junit.Assert.*
 
 class ControlGateTest {
+    @Test fun pushTestIsDistinct(){
+        assertTrue(leakLabel("PUSH_TEST").contains("실제 누수 아님"))
+        assertNotEquals(leakLabel("PUSH_TEST"),leakLabel("LEAK_DETECTED"))
+    }
     @Test fun outageAndWet(){
         val p=WatchPolicy(0)
         assertTrue(p.warnings(29999).isEmpty())

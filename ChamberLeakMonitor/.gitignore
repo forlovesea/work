@@ -9,6 +9,8 @@ dist/
 .gradle/
 local.properties
 google-services.json
+service-account*.json
+*firebase-adminsdk*.json
 
 .test-tmp/
 

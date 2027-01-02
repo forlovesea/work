@@ -10,8 +10,8 @@ android {
         applicationId="kr.chamber.monitor"
         minSdk=35
         targetSdk=36
-        versionCode=21
-        versionName="v0.0.21"
+        versionCode=22
+        versionName="v0.0.22"
     }
     buildFeatures { compose=true }
     flavorDimensions+="environment"
@@ -26,6 +26,7 @@ android {
 }
 kotlin { jvmToolchain(17) }
 dependencies {
+    implementation("com.google.firebase:firebase-messaging:24.1.2")
     implementation("com.journeyapps:zxing-android-embedded:4.3.0")
     implementation("com.squareup.okhttp3:okhttp:4.12.0")
     testImplementation("junit:junit:4.13.2")
